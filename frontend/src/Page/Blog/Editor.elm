@@ -574,6 +574,12 @@ viewReply reply =
         Ok turn ->
             viewTurn turn
 
+        Err (Http.BadStatus 403) ->
+            -- The chat is consent-gated; a 403 here is `consent_required`, not a
+            -- transient failure, so point the author at the fix rather than "retry".
+            div [ class "writing-assistant__bubble writing-assistant__bubble--error" ]
+                [ text "The writing assistant needs your consent — enable it in your privacy settings, then ask again." ]
+
         Err _ ->
             div [ class "writing-assistant__bubble writing-assistant__bubble--error" ]
                 [ text "I couldn't answer that just now — try again in a moment." ]
