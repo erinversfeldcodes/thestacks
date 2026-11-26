@@ -11,9 +11,9 @@ module Page.Blog.Editor exposing
 import Api
 import Components.SaveButton as SaveButton
 import Effect
-import Html exposing (Html, a, div, h1, label, option, p, select, text, textarea)
-import Html.Attributes exposing (class, href, placeholder, rows, selected, value)
-import Html.Events exposing (onInput)
+import Html exposing (Html, a, aside, blockquote, button, div, h1, h2, label, option, p, select, text, textarea)
+import Html.Attributes exposing (class, disabled, href, placeholder, rows, selected, value)
+import Html.Events exposing (onClick, onInput)
 import Http
 import Json.Decode as Decode
 import Types.BlogPost exposing (BlogPost, Visibility(..), visibilityToString)
@@ -38,6 +38,18 @@ type alias Model =
     -- "View post" link to /blog/:id. Kept separate from `publishing` (which
     -- stays `()`) so the SaveButton's state type is untouched.
     , publishedId : Maybe String
+
+    -- The writing-assistant side panel's state: the draft in the box, the
+    -- finished exchanges, and the prompt currently awaiting a turn.
+    , chatInput : String
+    , chatLog : List ChatExchange
+    , chatPending : Maybe String
+    }
+
+
+type alias ChatExchange =
+    { prompt : String
+    , reply : Result Http.Error Api.ChatTurn
     }
 
 
@@ -51,6 +63,9 @@ type Msg
     | SaveCompleted (Result Http.Error String)
     | PublishCompleted String (Result Http.Error ())
     | PostLoaded (Result Http.Error BlogPost)
+    | SetChatInput String
+    | SendChat
+    | ChatReceived (Result Http.Error Api.ChatTurn)
 
 
 type OutMsg
@@ -70,6 +85,9 @@ init mode maybeToken =
             , publishing = NotAsked
             , loading = NotAsked
             , publishedId = Nothing
+            , chatInput = ""
+            , chatLog = []
+            , chatPending = Nothing
             }
 
         cmd =
@@ -319,6 +337,47 @@ update msg model maybeToken =
                     else
                         ( settled, Cmd.none, NoOut )
 
+        SetChatInput val ->
+            ( { model | chatInput = val }, Cmd.none, NoOut )
+
+        SendChat ->
+            let
+                prompt =
+                    String.trim model.chatInput
+            in
+            case ( model.mode, maybeToken ) of
+                ( Edit postId, Just token ) ->
+                    if prompt == "" || model.chatPending /= Nothing then
+                        ( model, Cmd.none, NoOut )
+
+                    else
+                        ( { model | chatInput = "", chatPending = Just prompt }
+                        , Effect.perform
+                            (Effect.authed (Api.chatRequest postId prompt)
+                                token
+                                { onExpired = SessionExpiryDetected
+                                , onResponse = Api.resolveChat >> ChatReceived
+                                }
+                            )
+                        , NoOut
+                        )
+
+                -- No postId to talk about (unsaved draft) or no session: the
+                -- panel's New-mode hint already tells the reader to save first.
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        ChatReceived result ->
+            ( { model
+                | chatLog =
+                    model.chatLog
+                        ++ [ { prompt = Maybe.withDefault "" model.chatPending, reply = result } ]
+                , chatPending = Nothing
+              }
+            , Cmd.none
+            , NoOut
+            )
+
 
 view : Model -> Html Msg
 view model =
@@ -341,7 +400,10 @@ view model =
                 p [ class "loading" ] [ text "Loading..." ]
 
             _ ->
-                viewForm model
+                div [ class "blog-editor__layout" ]
+                    [ viewForm model
+                    , viewAssistant model
+                    ]
         ]
 
 
@@ -446,4 +508,132 @@ viewFeedback model =
 
             Nothing ->
                 text ""
+        ]
+
+
+viewAssistant : Model -> Html Msg
+viewAssistant model =
+    aside [ class "writing-assistant" ]
+        [ h2 [ class "writing-assistant__title" ] [ text "Writing assistant" ]
+        , case model.mode of
+            New ->
+                p [ class "writing-assistant__hint" ]
+                    [ text "Save a draft first — then I can help you think this post through, grounded in your own writing." ]
+
+            Edit _ ->
+                div [ class "writing-assistant__body" ]
+                    [ viewChatLog model
+                    , viewChatInput model
+                    ]
+        ]
+
+
+viewChatLog : Model -> Html Msg
+viewChatLog model =
+    let
+        pending =
+            case model.chatPending of
+                Just prompt ->
+                    [ viewExchangeRow prompt viewThinking ]
+
+                Nothing ->
+                    []
+    in
+    case ( model.chatLog, model.chatPending ) of
+        ( [], Nothing ) ->
+            p [ class "writing-assistant__empty" ]
+                [ text "Ask a question and I'll help you work it out — I coach, I won't write it for you." ]
+
+        _ ->
+            div [ class "writing-assistant__log" ]
+                (List.map viewExchange model.chatLog ++ pending)
+
+
+viewExchange : ChatExchange -> Html Msg
+viewExchange exchange =
+    viewExchangeRow exchange.prompt (viewReply exchange.reply)
+
+
+viewExchangeRow : String -> Html Msg -> Html Msg
+viewExchangeRow prompt reply =
+    div [ class "writing-assistant__exchange" ]
+        [ div [ class "writing-assistant__bubble writing-assistant__bubble--user" ] [ text prompt ]
+        , reply
+        ]
+
+
+viewThinking : Html Msg
+viewThinking =
+    div [ class "writing-assistant__bubble writing-assistant__bubble--assistant writing-assistant__bubble--thinking" ]
+        [ text "Thinking…" ]
+
+
+viewReply : Result Http.Error Api.ChatTurn -> Html Msg
+viewReply reply =
+    case reply of
+        Ok turn ->
+            viewTurn turn
+
+        Err _ ->
+            div [ class "writing-assistant__bubble writing-assistant__bubble--error" ]
+                [ text "I couldn't answer that just now — try again in a moment." ]
+
+
+viewTurn : Api.ChatTurn -> Html Msg
+viewTurn turn =
+    div [ class "writing-assistant__bubble writing-assistant__bubble--assistant" ]
+        [ p [ class "writing-assistant__response" ] [ text turn.response ]
+        , viewCitations turn
+        ]
+
+
+viewCitations : Api.ChatTurn -> Html Msg
+viewCitations turn =
+    case turn.refused of
+        Just _ ->
+            text ""
+
+        Nothing ->
+            case turn.spans of
+                [] ->
+                    p [ class "writing-assistant__citations writing-assistant__citations--none" ]
+                        [ text "No passages from your own writing bore on this, so I'm asking rather than asserting." ]
+
+                spans ->
+                    div [ class "writing-assistant__citations" ]
+                        (p [ class "writing-assistant__citations-label" ]
+                            [ text "Grounded in your own writing:" ]
+                            :: List.map viewCitation spans
+                        )
+
+
+viewCitation : String -> Html Msg
+viewCitation passage =
+    blockquote [ class "writing-assistant__citation" ] [ text passage ]
+
+
+viewChatInput : Model -> Html Msg
+viewChatInput model =
+    div [ class "writing-assistant__input-row" ]
+        [ textarea
+            [ class "writing-assistant__input"
+            , value model.chatInput
+            , onInput SetChatInput
+            , placeholder "Ask for help thinking this through…"
+            , rows 2
+            ]
+            []
+        , button
+            [ class "writing-assistant__send"
+            , onClick SendChat
+            , disabled (model.chatPending /= Nothing || String.trim model.chatInput == "")
+            ]
+            [ text
+                (if model.chatPending /= Nothing then
+                    "…"
+
+                 else
+                    "Ask"
+                )
+            ]
         ]

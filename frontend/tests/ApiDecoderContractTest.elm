@@ -105,6 +105,24 @@ suite =
                     Expect.equal "PUT"
                         (Api.completeOnboardingStepRequest "profile").method
             ]
+        , describe "POST /api/blog/posts/:id/chat (the writing-assistant turn)"
+            -- Source: `StacksWeb.BlogAssistantController.message_event/1` — the
+            -- gated turn carried in the SSE `message` frame: response (string),
+            -- spans (the retrieved passages, a list of strings), refused (an atom
+            -- serialised to a string, or null), grounded (bool, or null on a
+            -- refusal). A grounded turn exercises every field non-null but
+            -- `refused`; the nullable arms are driven in WritingAssistantChatTest.
+            [ accepts "a grounded turn decodes"
+                Api.chatTurnDecoder
+                """
+                {
+                  "response": "What pulls you to the moors?",
+                  "spans": ["the moors were cold and misty at dawn"],
+                  "refused": null,
+                  "grounded": true
+                }
+                """
+            ]
         , describe "GET /api/settings/privacy"
             -- Source: `UserSettingsController.show_privacy/2` — a hand-built map
             -- of profile_visibility, shelves, consent_analytics,

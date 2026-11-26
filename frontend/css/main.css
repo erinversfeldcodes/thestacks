@@ -8292,3 +8292,148 @@ h4 {
     line-height: 1.65;
     color: var(--text-muted);
 }
+
+/* ============================================================================
+ * Writing-assistant editor panel — the blog editor's Socratic chat.
+ * Reuses the pre-existing .writing-assistant / __title / __body text styles;
+ * the chat log, grounding citations and input row are added here.
+ * ========================================================================= */
+.blog-editor__layout {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+}
+
+/* Divider scoped to the editor so it never touches the shared base group
+ * .writing-assistant belongs to (which also styles .app-nav, .profile …). */
+.blog-editor__layout > .writing-assistant {
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--border);
+}
+
+.writing-assistant__hint,
+.writing-assistant__empty {
+    font-family: var(--font-body);
+    font-size: var(--size-sm);
+    color: var(--text-muted);
+    line-height: 1.6;
+    margin: var(--space-2) 0 0;
+}
+
+.writing-assistant__log {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    margin-bottom: var(--space-4);
+}
+
+.writing-assistant__exchange {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.writing-assistant__bubble {
+    font-family: var(--font-body);
+    font-size: var(--size-base);
+    line-height: 1.6;
+    padding: 0.7rem 0.9rem;
+    border-radius: var(--radius-sm);
+    white-space: pre-wrap;
+}
+
+.writing-assistant__bubble--user {
+    align-self: flex-end;
+    max-width: 85%;
+    background: var(--accent);
+    color: #fff;
+}
+
+.writing-assistant__bubble--assistant {
+    align-self: flex-start;
+    max-width: 95%;
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--border);
+    color: var(--text);
+}
+
+.writing-assistant__bubble--thinking,
+.writing-assistant__bubble--error {
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.writing-assistant__response {
+    margin: 0;
+    white-space: pre-wrap;
+}
+
+.writing-assistant__citations {
+    margin-top: var(--space-3);
+    padding-top: 0.6rem;
+    border-top: 1px dashed var(--border);
+}
+
+.writing-assistant__citations--none {
+    font-size: var(--size-sm);
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.writing-assistant__citations-label {
+    font-family: var(--font-body);
+    font-size: var(--size-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    margin: 0 0 0.4rem;
+}
+
+.writing-assistant__citation {
+    margin: 0 0 var(--space-2);
+    padding: 0.4rem var(--space-3);
+    border-left: 2px solid var(--accent);
+    font-family: var(--font-body);
+    font-size: var(--size-sm);
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.writing-assistant__input-row {
+    display: flex;
+    gap: 0.6rem;
+    align-items: flex-end;
+}
+
+.writing-assistant__input {
+    flex: 1;
+    padding: 0.6rem var(--space-3);
+    font-family: var(--font-body);
+    font-size: var(--size-base);
+    color: var(--text);
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    resize: vertical;
+}
+
+.writing-assistant__send {
+    padding: 0.6rem 1.2rem;
+    font-family: var(--font-body);
+    font-size: var(--size-base);
+    color: #fff;
+    background: var(--accent);
+    border: none;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: background 0.2s ease-in;
+}
+
+.writing-assistant__send:hover:not(:disabled) {
+    background: var(--accent-hover);
+}
+
+.writing-assistant__send:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}

@@ -48,7 +48,7 @@ defmodule StacksWeb.BlogAssistantController do
   defp message_event(result) do
     %{
       "response" => result.response,
-      "spans" => length(result.spans),
+      "spans" => result.spans,
       "refused" => result[:refused],
       "grounded" => result[:grounded]
     }

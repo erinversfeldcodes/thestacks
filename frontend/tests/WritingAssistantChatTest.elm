@@ -1,0 +1,75 @@
+module WritingAssistantChatTest exposing (suite)
+
+{-| `Api.resolveChat` lifts the single gated `message` frame out of the
+assistant's Server-Sent-Events body. The `ack` and `done` frames carry nothing
+the reader needs, so the resolver must select by event type — not grab the first
+`data:` line — and a body with no `message` frame is a contract break surfaced as
+an error, never a silently empty turn.
+-}
+
+import Api
+import Dict
+import Expect
+import Http
+import Test exposing (Test, describe, test)
+
+
+goodStatus : String -> Http.Response String
+goodStatus body =
+    Http.GoodStatus_
+        { url = "/api/blog/posts/p1/chat"
+        , statusCode = 200
+        , statusText = "OK"
+        , headers = Dict.empty
+        }
+        body
+
+
+groundedStream : String
+groundedStream =
+    "event: ack\ndata: {\"post_id\":\"p1\"}\n\nevent: message\ndata: {\"response\":\"What pulls you to the moors?\",\"spans\":[\"the moors were cold and misty at dawn\"],\"grounded\":true,\"refused\":null}\n\nevent: done\ndata: {}\n\n"
+
+
+ungroundedStream : String
+ungroundedStream =
+    "event: ack\ndata: {\"post_id\":\"p1\"}\n\nevent: message\ndata: {\"response\":\"Tell me what you are trying to work out.\",\"spans\":[],\"grounded\":false,\"refused\":null}\n\nevent: done\ndata: {}\n\n"
+
+
+refusedStream : String
+refusedStream =
+    "event: ack\ndata: {\"post_id\":\"p1\"}\n\nevent: message\ndata: {\"response\":\"I won't write it for you.\",\"spans\":[],\"grounded\":null,\"refused\":\"ghostwriting\"}\n\nevent: done\ndata: {}\n\n"
+
+
+suite : Test
+suite =
+    describe "Api.resolveChat — lifting the gated turn out of the SSE body"
+        [ test "a grounded turn carries its response and its citation spans" <|
+            \_ ->
+                goodStatus groundedStream
+                    |> Api.resolveChat
+                    |> Expect.equal
+                        (Ok
+                            { response = "What pulls you to the moors?"
+                            , spans = [ "the moors were cold and misty at dawn" ]
+                            , grounded = Just True
+                            , refused = Nothing
+                            }
+                        )
+        , test "an ungrounded turn has no citation spans and grounded False" <|
+            \_ ->
+                goodStatus ungroundedStream
+                    |> Api.resolveChat
+                    |> Result.map (\turn -> ( turn.spans, turn.grounded ))
+                    |> Expect.equal (Ok ( [], Just False ))
+        , test "a refused turn surfaces the refusal reason" <|
+            \_ ->
+                goodStatus refusedStream
+                    |> Api.resolveChat
+                    |> Result.map .refused
+                    |> Expect.equal (Ok (Just "ghostwriting"))
+        , test "a stream with no message frame is an error, not a silently empty turn" <|
+            \_ ->
+                goodStatus "event: ack\ndata: {\"post_id\":\"p1\"}\n\nevent: done\ndata: {}\n\n"
+                    |> Api.resolveChat
+                    |> Expect.err
+        ]

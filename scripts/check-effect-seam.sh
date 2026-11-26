@@ -42,7 +42,10 @@ EXPECTED_POPULATION=42
 # dismissal path records every step through `Effect.perform` in
 # `OnboardingOverlay` (a module that already holds a seam), one genuine new
 # authenticated-write site that is not a conversion.
-MAX_TOTAL_SITES=91
+# ⚖️ 91 → 92 on 2026-11-26: the blog editor's writing-assistant chat sends its
+# turn through `Effect.perform` — one genuine new authenticated-write site in a
+# module that already holds a seam, not a conversion.
+MAX_TOTAL_SITES=92
 
 mode="${1:-}"
 

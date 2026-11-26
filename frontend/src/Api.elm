@@ -26,6 +26,7 @@ module Api exposing
     , BookDetailResponse
     , BootFailure(..)
     , CatalogueResponse
+    , ChatTurn
     , CollectionHit
     , ConfirmError(..)
     , ConfirmOutcome(..)
@@ -124,6 +125,8 @@ module Api exposing
     , blogPostRequest
     , bookDetailResponseDecoder
     , catalogueResponseDecoder
+    , chatRequest
+    , chatTurnDecoder
     , checkInviteRequest
     , commitUploadDecoder
     , commitUploadRequest
@@ -243,6 +246,7 @@ module Api exposing
     , resetPasswordRequest
     , resolveAdminJson
     , resolveAuthResponse
+    , resolveChat
     , resolveImport
     , resolveJson
     , resolveNoContent
@@ -1894,6 +1898,66 @@ resolveWhatever =
 resolveJson : Decoder a -> Http.Response String -> Result Http.Error a
 resolveJson decoder =
     resolveBody (Decode.decodeString decoder >> Result.mapError Decode.errorToString)
+
+
+type alias ChatTurn =
+    { response : String
+    , spans : List String
+    , grounded : Maybe Bool
+    , refused : Maybe String
+    }
+
+
+{-| A writing-assistant turn request. The endpoint answers with Server-Sent
+Events — `ack`, then the gated `message`, then `done` — and the whole body
+arrives together, because the gated answer cannot stream before it exists. So
+`resolveChat` reads the finished body and lifts out the single `message` frame.
+-}
+chatRequest : String -> String -> RequestSpec
+chatRequest postId prompt =
+    { method = "POST"
+    , url = Api.Url.path [ "api", "blog", "posts", postId, "chat" ] []
+    , body = JsonBody (Encode.object [ ( "prompt", Encode.string prompt ) ])
+    }
+
+
+resolveChat : Http.Response String -> Result Http.Error ChatTurn
+resolveChat =
+    resolveBody extractChatTurn
+
+
+{-| Lift the `message` frame out of the assistant's SSE body. The `ack` and
+`done` frames carry nothing the reader needs; only `message` holds the gated
+turn. A body with no `message` frame is a contract break, surfaced as BadBody.
+-}
+extractChatTurn : String -> Result String ChatTurn
+extractChatTurn streamBody =
+    streamBody
+        |> String.split "\n\n"
+        |> List.filter (String.contains "event: message")
+        |> List.head
+        |> Maybe.andThen chatDataLine
+        |> Result.fromMaybe "the assistant stream carried no message frame"
+        |> Result.andThen
+            (Decode.decodeString chatTurnDecoder >> Result.mapError Decode.errorToString)
+
+
+chatDataLine : String -> Maybe String
+chatDataLine frame =
+    frame
+        |> String.lines
+        |> List.filter (String.startsWith "data: ")
+        |> List.head
+        |> Maybe.map (String.dropLeft (String.length "data: "))
+
+
+chatTurnDecoder : Decoder ChatTurn
+chatTurnDecoder =
+    Decode.map4 ChatTurn
+        (Decode.field "response" Decode.string)
+        (Decode.field "spans" (Decode.list Decode.string))
+        (Decode.field "grounded" (Decode.nullable Decode.bool))
+        (Decode.field "refused" (Decode.nullable Decode.string))
 
 
 {-| The standard `Http.Response` → `Result Http.Error` translation that
