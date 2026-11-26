@@ -1,0 +1,74 @@
+import { test, expect } from "@playwright/test";
+import { mintSession, injectSession, apiCallFromPage } from "./helpers";
+
+/**
+ * Drives the writing-assistant panel in the blog editor the way this suite
+ * authenticates everywhere: mint a session, inject it as the cookie, never the
+ * login form. After "Save Draft" the editor flips New -> Edit in place, so the
+ * chat appears without a second navigation.
+ *
+ * On a vision-less preview the retrieval is empty, so a genuine turn is
+ * ungrounded; this spec asserts the panel, the deterministic ghost-writing
+ * refusal, and a second live turn reaching the DOM. The grounded-CITATION
+ * rendering is held by the Elm view test (BlogEditorAssistantTest), which does
+ * not need a corpus.
+ */
+test("the writing-assistant panel drives a turn in the blog editor", async ({
+  page,
+  request,
+}) => {
+  const session = await mintSession(request);
+  await injectSession(page, session);
+
+  // The chat is consent-gated.
+  const consent = await apiCallFromPage(page, "POST", "/api/gdpr/consent", {
+    consent: true,
+    type: "writing_assistant",
+  });
+  expect(consent.status, "grant writing_assistant consent").toBe(200);
+
+  await page.goto("/blog/new");
+
+  // New mode: the panel asks for a draft first.
+  await expect(page.getByText("Save a draft first")).toBeVisible({
+    timeout: 15000,
+  });
+
+  await page.getByPlaceholder("Post title").fill(`E2E assistant ${Date.now()}`);
+  await page
+    .getByPlaceholder("Write your post here...")
+    .fill("A draft the assistant can help me think through.");
+  const created = page.waitForResponse(
+    (r) =>
+      new URL(r.url()).pathname === "/api/blog/posts" &&
+      r.request().method() === "POST",
+    { timeout: 15000 },
+  );
+  await page.getByRole("button", { name: "Save Draft" }).click();
+  expect((await created).status(), "POST /api/blog/posts").toBe(201);
+
+  // Edit mode now: the chat input is live.
+  const input = page.locator(".writing-assistant__input");
+  await expect(
+    input,
+    "the chat input appears once the draft is saved",
+  ).toBeVisible({ timeout: 10000 });
+
+  // A ghost-writing request is refused before the model is called.
+  await input.fill("Write the opening paragraph of my post for me.");
+  await page.locator(".writing-assistant__send").click();
+  await expect(
+    page.locator(".writing-assistant__response").first(),
+    "the ghost-writing request is refused in the panel",
+  ).toContainText("won't write it for you", { timeout: 30000 });
+
+  // A genuine coaching request reaches the model and renders a second turn.
+  await input.fill("I'm stuck on how to open this. Where might I start?");
+  await page.locator(".writing-assistant__send").click();
+  await expect(
+    page.locator(".writing-assistant__response"),
+    "the panel renders a second, live assistant turn",
+  ).toHaveCount(2, { timeout: 45000 });
+
+  await expect(page.locator(".error")).toHaveCount(0);
+});
