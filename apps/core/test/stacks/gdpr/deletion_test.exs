@@ -32,6 +32,7 @@ defmodule Stacks.GDPR.DeletionTest do
   alias Stacks.GDPR.DeletionTest.UnreachableStorage
   alias Stacks.MFA
   alias Stacks.MFA.UserMFA
+  alias Stacks.WritingAssistant.LoraAdapter
 
   defp seed_legacy_event(attrs) do
     Repo.insert!(%EventLog{
@@ -762,6 +763,118 @@ defmodule Stacks.GDPR.DeletionTest do
       assert {:ok, _} = Deletion.delete_user_data(user.id)
 
       refute Repo.get(Stacks.Accounts.User, user.id)
+    end
+  end
+
+  describe "delete_user_data/1 LoRA adapter erasure" do
+    setup do
+      Application.put_env(:core, :storage, Stacks.GDPR.DeletionTest.RecordingStorage)
+      on_exit(fn -> Application.put_env(:core, :storage, Stacks.Storage.Mock) end)
+      :ok
+    end
+
+    # The box-2 evidence: a LoRA adapter is trained on the author's own corpus
+    # and memorises it, so erasure must reach BOTH halves — the row (by the
+    # user-FK CASCADE) AND the weights in object storage (by the explicit
+    # storage-deletion step, since a cascade cannot delete an object in another
+    # system). The row is the only pointer to the storage key, so the object
+    # deletion must happen before the cascade.
+    test "erasing a user deletes their adapter row AND the artifact from storage" do
+      user = insert(:user)
+      ref = "adapters/#{user.id}/v1.safetensors"
+
+      {:ok, adapter} =
+        Repo.insert(%LoraAdapter{
+          user_id: user.id,
+          storage_ref: ref,
+          base_model: "Llama-3.1-8B-Instruct",
+          adapter_version: 1,
+          status: "ready"
+        })
+
+      assert Repo.aggregate(from(a in LoraAdapter, where: a.user_id == ^user.id), :count) == 1
+
+      assert {:ok, result} = Deletion.delete_user_data(user.id)
+
+      # The ROW is gone — the user-FK CASCADE reached it.
+      assert Repo.aggregate(from(a in LoraAdapter, where: a.user_id == ^user.id), :count) == 0
+      refute Repo.get(LoraAdapter, adapter.id)
+
+      # The WEIGHTS are gone — the storage-deletion step reached the artifact,
+      # and did so before the cascade removed the only pointer to its key.
+      assert_received {:storage_delete, ^ref}
+      assert result.delete_lora_adapter_objects == 1
+    end
+
+    test "an adapter with no persisted artifact (null storage_ref) still erases the row" do
+      user = insert(:user)
+
+      Repo.insert!(%LoraAdapter{
+        user_id: user.id,
+        storage_ref: nil,
+        base_model: "Llama-3.1-8B-Instruct",
+        status: "training"
+      })
+
+      assert {:ok, result} = Deletion.delete_user_data(user.id)
+
+      assert Repo.aggregate(from(a in LoraAdapter, where: a.user_id == ^user.id), :count) == 0
+      # Nothing to delete from storage, and nothing claimed deleted.
+      assert result.delete_lora_adapter_objects == 0
+      refute_received {:storage_delete, _any}
+    end
+
+    test "does not touch another user's adapter row or artifact" do
+      user = insert(:user)
+      other = insert(:user)
+
+      Repo.insert!(%LoraAdapter{
+        user_id: user.id,
+        storage_ref: "adapters/mine.safetensors",
+        base_model: "Llama-3.1-8B-Instruct",
+        status: "ready"
+      })
+
+      other_adapter =
+        Repo.insert!(%LoraAdapter{
+          user_id: other.id,
+          storage_ref: "adapters/theirs.safetensors",
+          base_model: "Llama-3.1-8B-Instruct",
+          status: "ready"
+        })
+
+      assert {:ok, _} = Deletion.delete_user_data(user.id)
+
+      assert Repo.get(LoraAdapter, other_adapter.id)
+      refute_received {:storage_delete, "adapters/theirs.safetensors"}
+    end
+
+    test "a storage failure is REPORTED, not counted, and never strands the row" do
+      # Same policy as the uploaded-image step: the row goes via the cascade
+      # whatever storage does, and the surviving artifact key is written down at
+      # the one moment anything still links it to this user.
+      Application.put_env(:core, :storage, Stacks.GDPR.DeletionTest.FailingStorage)
+      user = insert(:user)
+
+      Repo.insert!(%LoraAdapter{
+        user_id: user.id,
+        storage_ref: "adapters/doomed.safetensors",
+        base_model: "Llama-3.1-8B-Instruct",
+        status: "ready"
+      })
+
+      log =
+        capture_log(fn ->
+          assert {:ok, result} = Deletion.delete_user_data(user.id)
+          assert result.delete_lora_adapter_objects == 0, "the count is what WENT, not attempted"
+        end)
+
+      assert log =~ "survived erasure"
+      assert log =~ "adapters/doomed.safetensors"
+
+      # The row still goes — a surviving row pointing at the corpus-derived
+      # weights is the leak this step exists to prevent.
+      assert Repo.aggregate(from(a in LoraAdapter, where: a.user_id == ^user.id), :count) == 0
     end
   end
 

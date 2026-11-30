@@ -15,7 +15,15 @@ defmodule Stacks.GDPR.Export do
   alias Stacks.Scope
   alias Stacks.Shelving.{Bookshelf, Placement, PlacementHistory}
   alias Stacks.Social.{Group, GroupInvitation, GroupMember, UserBlock, VisibilityGrant}
-  alias Stacks.WritingAssistant.{CorpusAnnotation, Embedding, ImportedWork, Session, TurnFeedback}
+
+  alias Stacks.WritingAssistant.{
+    CorpusAnnotation,
+    Embedding,
+    ImportedWork,
+    LoraAdapter,
+    Session,
+    TurnFeedback
+  }
 
   @doc """
       Exports all data for a user. Returns a JSON-serialisable map.
@@ -76,6 +84,22 @@ defmodule Stacks.GDPR.Export do
           source_format: w.source_format,
           source_sha256: w.source_sha256,
           imported_at: w.imported_at
+        })
+        |> Repo.all()
+
+      # A LoRA adapter trained on the author's own corpus — METADATA ONLY. The
+      # weights are a derivative of the corpus and never leave (like the
+      # embedding vectors, summarised not exported); `storage_ref` is an
+      # object-storage handle with no portability value (the same reason
+      # `payment_provider_ref` is withheld from transactions).
+      lora_adapters =
+        LoraAdapter
+        |> where([a], a.user_id == ^user_id)
+        |> select([a], %{
+          base_model: a.base_model,
+          adapter_version: a.adapter_version,
+          status: a.status,
+          created_at: a.created_at
         })
         |> Repo.all()
 
@@ -203,6 +227,7 @@ defmodule Stacks.GDPR.Export do
         writing_assistant_feedback: Enum.map(feedback, &feedback_to_map/1),
         embeddings_summary: embeddings_summary,
         imported_works: imported_works,
+        lora_adapters: lora_adapters,
         corpus_annotations: corpus_annotations,
         uploaded_images: uploaded_images,
         blog_posts: Enum.map(blog_posts, &blog_post_to_map/1),

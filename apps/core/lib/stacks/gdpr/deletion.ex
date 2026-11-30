@@ -62,6 +62,8 @@ defmodule Stacks.GDPR.Deletion do
   alias Stacks.Imports.LibraryImport
   alias Stacks.Scope
   alias Stacks.Shelving.{Bookshelf, Placement, PlacementHistory}
+  alias Stacks.Storage
+  alias Stacks.WritingAssistant.LoraAdapter
 
   @doc """
       Previews what `delete_user_data/2` would erase for a user WITHOUT mutating
@@ -103,6 +105,7 @@ defmodule Stacks.GDPR.Deletion do
          ),
        feed_cache: count(from fc in FeedCacheEntry, where: fc.bookshelf_id in ^bookshelf_ids),
        uploaded_images: count(from i in UploadedImage, where: i.user_id == ^user_id),
+       lora_adapters: count(from a in LoraAdapter, where: a.user_id == ^user_id),
        library_imports: count(from li in LibraryImport, where: li.user_id == ^user_id),
        feedback_entries: count(from f in FeedbackEntry, where: f.user_id == ^user_id),
        comments_anonymised: count(from c in PostComment, where: c.author_id == ^user_id),
@@ -276,6 +279,24 @@ defmodule Stacks.GDPR.Deletion do
           {:ok, 0}
       end
     end)
+    # ⛔ THE ADAPTER IS A COPY OF THE CORPUS, so it goes the way the corpus does.
+    # A LoRA adapter is trained on the author's own writing and memorises it (a
+    # canary repeated 16× reproduces in full on a 7B LoRA), so it is erased at
+    # the corpus's classification. The ROW is removed by the user-FK CASCADE on
+    # `repo.delete(user)` below; this pair of steps removes the WEIGHTS from
+    # object storage, which the cascade cannot reach — the artifact lives in
+    # another system and the row is the only thing that knows its key.
+    #
+    # ⚠️ Both steps MUST run BEFORE `:delete_user`: after the cascade fires the
+    # storage_ref is gone and nothing links the object to this user, or to any
+    # user. Same ordering and best-effort policy as the uploaded-image and
+    # export-object steps above (`delete_adapter_artifacts/2`).
+    |> Multi.run(:lora_adapter_refs, fn repo, _ ->
+      {:ok, adapter_storage_refs(repo, user_id)}
+    end)
+    |> Multi.run(:delete_lora_adapter_objects, fn _repo, %{lora_adapter_refs: refs} ->
+      {:ok, delete_adapter_artifacts(refs, user_id)}
+    end)
     |> Multi.run(:sessions_to_revoke, fn repo, _ ->
       {:ok, session_row_count(repo, user_id)}
     end)
@@ -342,6 +363,40 @@ defmodule Stacks.GDPR.Deletion do
       {:ok, :reset}
     end)
     |> Repo.transaction()
+  end
+
+  # The storage keys of the user's trained LoRA adapters. A null ref is an
+  # adapter whose weights were never persisted — nothing to delete.
+  defp adapter_storage_refs(repo, user_id) do
+    repo.all(
+      from a in LoraAdapter,
+        where: a.user_id == ^user_id and not is_nil(a.storage_ref),
+        select: a.storage_ref
+    )
+  end
+
+  # Removes each trained-adapter artifact from object storage, best-effort, and
+  # returns the count actually removed. A storage failure must NOT abort the
+  # erasure — the row still goes via the user-FK cascade — but the surviving key
+  # is logged while something still links it to this user; once the row is gone
+  # nothing attributes the object to anyone.
+  defp delete_adapter_artifacts(refs, user_id) do
+    {deleted, failed} =
+      Enum.reduce(refs, {0, []}, fn ref, {ok, bad} ->
+        case Storage.delete_object(ref) do
+          :ok -> {ok + 1, bad}
+          {:error, _reason} -> {ok, [ref | bad]}
+        end
+      end)
+
+    if failed != [] do
+      Logger.error(
+        "Deletion: #{length(failed)} LoRA adapter artifact(s) survived erasure for " <>
+          "#{user_id} and are now unattributable — refs: #{inspect(failed)}"
+      )
+    end
+
+    deleted
   end
 
   defp settle_invites(repo, user_id, restore?) do

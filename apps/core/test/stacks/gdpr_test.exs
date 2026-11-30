@@ -52,6 +52,7 @@ defmodule Stacks.GDPRTest do
     "imported_works" => :imported_works,
     "invite_codes" => :invitations,
     "library_imports" => :library_imports,
+    "lora_adapters" => :lora_adapters,
     "listings" => :marketplace_listings,
     "offer_messages" => :marketplace_offer_messages,
     "offer_threads" => :marketplace_offer_threads,
@@ -188,7 +189,7 @@ defmodule Stacks.GDPRTest do
       refute Map.has_key?(row, :operator_session_id)
     end
 
-    test "payload contains all 27 documented keys" do
+    test "payload contains all 28 documented keys" do
       user = insert(:user)
       assert {:ok, export} = Export.export_user_data(user.id)
 
@@ -204,6 +205,7 @@ defmodule Stacks.GDPRTest do
                  :writing_assistant_feedback,
                  :embeddings_summary,
                  :imported_works,
+                 :lora_adapters,
                  :corpus_annotations,
                  :uploaded_images,
                  :blog_posts,
@@ -259,6 +261,44 @@ defmodule Stacks.GDPRTest do
       assert {:ok, json} = Jason.encode(export)
       refute json =~ "secret-key"
       refute json =~ "uploads/"
+    end
+
+    test "includes the user's LoRA adapters as metadata only — never storage_ref or weights" do
+      user = insert(:user)
+
+      Repo.insert!(%Stacks.WritingAssistant.LoraAdapter{
+        user_id: user.id,
+        storage_ref: "adapters/#{user.id}/secret-weights.safetensors",
+        base_model: "Llama-3.1-8B-Instruct",
+        adapter_version: 3,
+        status: "ready"
+      })
+
+      other = insert(:user)
+
+      Repo.insert!(%Stacks.WritingAssistant.LoraAdapter{
+        user_id: other.id,
+        storage_ref: "adapters/theirs.safetensors",
+        base_model: "Llama-3.1-8B-Instruct",
+        status: "ready"
+      })
+
+      assert {:ok, export} = Export.export_user_data(user.id)
+      assert [entry] = export.lora_adapters
+
+      assert MapSet.new(Map.keys(entry)) ==
+               MapSet.new([:base_model, :adapter_version, :status, :created_at])
+
+      assert entry.base_model == "Llama-3.1-8B-Instruct"
+      assert entry.adapter_version == 3
+      assert entry.status == "ready"
+
+      # The object-storage handle is a corpus-derived leak, never portability data.
+      refute Map.has_key?(entry, :storage_ref)
+
+      assert {:ok, json} = Jason.encode(export)
+      refute json =~ "secret-weights"
+      refute json =~ "adapters/"
     end
 
     test "includes only the user's writing-assistant sessions and feedback" do
