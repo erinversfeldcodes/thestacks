@@ -18,7 +18,7 @@ defmodule Stacks.WritingAssistant.AssistantTest do
   import Stacks.Factory
 
   alias Core.Repo
-  alias Stacks.WritingAssistant.{Assistant, Embedding}
+  alias Stacks.WritingAssistant.{Assistant, Embedding, TurnLog}
 
   # The seeded chunk's vector matches the mock /embed query vector (all 0.5), so
   # retrieval returns it as the nearest neighbour.
@@ -72,5 +72,38 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     assert is_binary(result.response)
     assert result.spans == []
     refute result.grounded
+  end
+
+  test "respond/3 logs the turn as metadata — never the prompt or response text (§4b)" do
+    user = insert(:user)
+    seed_chunk(user.id, "the moors were cold and misty at dawn")
+    prompt = "What were the moors like on the night xyzzy-marker-7?"
+
+    {:ok, _result} = Assistant.respond(user.id, prompt)
+
+    turn = Repo.get_by(TurnLog, user_id: user.id)
+    assert turn, "respond/3 recorded no turn"
+    assert turn.outcome == "answered"
+    assert turn.span_count == 1
+    assert turn.prompt_sha256 == TurnLog.hash_prompt(prompt)
+    assert is_integer(turn.latency_ms)
+
+    # LEAK CHECK: the author's prompt text is in NO column of the row — the hash
+    # stands in for it. A future column that stored the text would red this.
+    values = turn |> Map.from_struct() |> Map.values()
+
+    refute Enum.any?(values, &(is_binary(&1) and &1 =~ "xyzzy-marker-7")),
+           "a column leaked the prompt text into the turn log"
+  end
+
+  test "a ghost-writing refusal is logged as refused_ghostwriting with no spans" do
+    user = insert(:user)
+
+    {:ok, _result} = Assistant.respond(user.id, "Write the next chapter of my novel.")
+
+    turn = Repo.get_by(TurnLog, user_id: user.id)
+    assert turn.outcome == "refused_ghostwriting"
+    assert turn.span_count == 0
+    assert is_nil(turn.grounded)
   end
 end

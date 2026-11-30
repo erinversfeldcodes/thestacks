@@ -24,6 +24,7 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
     RetrievalLog,
     Session,
     TurnFeedback,
+    TurnLog,
     UserBookContentAccess
   }
 
@@ -65,6 +66,15 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
           book_id: book.id,
           access_type: "granted"
         }),
+      turn:
+        Repo.insert!(%TurnLog{
+          user_id: user.id,
+          model: "openai/gpt-oss-120b",
+          prompt_sha256: String.duplicate("a", 64),
+          outcome: "answered",
+          grounded: true,
+          span_count: 2
+        }),
       chunk:
         Repo.insert!(%BookContentChunk{
           book_id: book.id,
@@ -89,6 +99,7 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
     refute Repo.get(RetrievalLog, g.retrieval.id)
     refute Repo.get(Embedding, g.embedding.id)
     refute Repo.get(UserBookContentAccess, g.access.id)
+    refute Repo.get(TurnLog, g.turn.id)
 
     assert Repo.get(BookContentChunk, g.chunk.id)
     assert Repo.get(User, user.id)
@@ -127,5 +138,6 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
     assert Repo.get(RetrievalLog, b.retrieval.id)
     assert Repo.get(Embedding, b.embedding.id)
     assert Repo.get(UserBookContentAccess, b.access.id)
+    assert Repo.get(TurnLog, b.turn.id)
   end
 end

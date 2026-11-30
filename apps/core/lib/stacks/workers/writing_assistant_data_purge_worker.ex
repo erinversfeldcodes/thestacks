@@ -4,7 +4,8 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorker do
       NOT account erasure; the user row stays. Deletes only what the grant
       collected: `op.corpus_annotations`, `op.imported_works`,
       `op.blog_assistant_sessions` (cascades to `turn_feedback` +
-      `retrieval_log`), `op.embeddings`, `op.user_book_content_access`.
+      `retrieval_log`), `op.embeddings`, `op.user_book_content_access`,
+      `op.writing_assistant_turns`.
       PRESERVES `op.book_content_chunks` — the shared, non-personal corpus.
       Idempotent (`delete_all` over `user_id`); audit-logged on completion.
 
@@ -26,6 +27,7 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorker do
     Embedding,
     ImportedWork,
     Session,
+    TurnLog,
     UserBookContentAccess
   }
 
@@ -43,10 +45,12 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorker do
     {access, _} =
       Repo.delete_all(from a in UserBookContentAccess, where: a.user_id == ^user_id)
 
+    {turns, _} = Repo.delete_all(from t in TurnLog, where: t.user_id == ^user_id)
+
     Logger.info(
       "WritingAssistantDataPurgeWorker: purged user #{user_id} — " <>
         "annotations=#{annotations} imported_works=#{works} sessions=#{sessions} " <>
-        "embeddings=#{embeddings} content_access=#{access}"
+        "embeddings=#{embeddings} content_access=#{access} turns=#{turns}"
     )
 
     :ok

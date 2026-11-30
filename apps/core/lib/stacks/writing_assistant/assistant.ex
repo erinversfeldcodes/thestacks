@@ -22,7 +22,7 @@ defmodule Stacks.WritingAssistant.Assistant do
   """
 
   alias Stacks.AI.{Budget, Client, TogetherClient}
-  alias Stacks.WritingAssistant.{OutputGate, Retrieval, SafetyPass}
+  alias Stacks.WritingAssistant.{OutputGate, Retrieval, SafetyPass, TurnLog}
 
   require Logger
 
@@ -74,6 +74,13 @@ defmodule Stacks.WritingAssistant.Assistant do
   """
   @spec respond(binary(), String.t(), keyword()) :: {:ok, result()} | {:error, term()}
   def respond(user_id, prompt, opts \\ []) when is_binary(prompt) do
+    started_at = System.monotonic_time(:millisecond)
+    result = run(user_id, prompt, opts)
+    log_turn(user_id, prompt, result, System.monotonic_time(:millisecond) - started_at)
+    result
+  end
+
+  defp run(user_id, prompt, opts) do
     if preconditions_met?() do
       case SafetyPass.check_request(prompt) do
         {:refuse, :ghostwriting, message} ->
@@ -86,6 +93,34 @@ defmodule Stacks.WritingAssistant.Assistant do
       {:error, :preconditions_missing}
     end
   end
+
+  # Records what the turn DID, never what it said — a prompt hash plus the
+  # outcome, grounding, span COUNT and latency. Best-effort (`TurnLog.record`
+  # rescues), so a logging failure never changes the turn the reader sees.
+  defp log_turn(user_id, prompt, result, latency_ms) do
+    {outcome, grounded, span_count} = classify(result)
+
+    TurnLog.record(%{
+      user_id: user_id,
+      model: dialogue_model(),
+      prompt: prompt,
+      outcome: outcome,
+      grounded: grounded,
+      span_count: span_count,
+      latency_ms: latency_ms
+    })
+  end
+
+  defp classify({:error, :preconditions_missing}), do: {"preconditions_missing", nil, 0}
+  defp classify({:ok, %{refused: :ghostwriting}}), do: {"refused_ghostwriting", nil, 0}
+
+  defp classify({:ok, %{refused: :verbatim, spans: spans}}),
+    do: {"refused_verbatim", nil, length(spans)}
+
+  defp classify({:ok, %{spans: spans} = result}),
+    do: {"answered", Map.get(result, :grounded), length(spans)}
+
+  defp classify({:error, _reason}), do: {"llm_error", nil, 0}
 
   defp generate(user_id, prompt, opts) do
     spans = retrieve_spans(user_id, prompt, opts)

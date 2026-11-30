@@ -74,7 +74,9 @@ defmodule Stacks.GDPRTest do
     "user_book_content_access" =>
       "derived access-control record, recomputable from placements; holds no user-authored content",
     "user_mfa" =>
-      "TOTP secret and recovery codes are credentials; enrolment timestamps are account-security mechanics, the same class as the excluded op.users auth columns"
+      "TOTP secret and recovery codes are credentials; enrolment timestamps are account-security mechanics, the same class as the excluded op.users auth columns",
+    "writing_assistant_turns" =>
+      "diagnostic usage telemetry — a derived row holding a prompt HASH, outcome, grounding and span count, never corpus text; erasure-reachable by the user-FK cascade and the consent purge"
   }
 
   describe "Export.export_user_data/2" do
