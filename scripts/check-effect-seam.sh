@@ -45,7 +45,7 @@ EXPECTED_POPULATION=42
 # ⚖️ 91 → 92 on 2026-11-26: the blog editor's writing-assistant chat sends its
 # turn through `Effect.perform` — one genuine new authenticated-write site in a
 # module that already holds a seam, not a conversion.
-MAX_TOTAL_SITES=92
+MAX_TOTAL_SITES=93
 
 mode="${1:-}"
 

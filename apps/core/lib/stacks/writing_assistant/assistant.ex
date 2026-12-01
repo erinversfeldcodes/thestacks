@@ -37,6 +37,14 @@ defmodule Stacks.WritingAssistant.Assistant do
   @dialogue_model "openai/gpt-oss-120b"
   @abstain "I can point you at the passages that bear on this, but I won't reproduce your prose back to you — tell me what you're trying to work out and I'll help you think it through."
 
+  # A proactive nudge is NOT a user message — the author has asked nothing. The
+  # server frames a Socratic prompt from the draft and runs it through the SAME
+  # gated respond/3 path (no ungated generation). The framing deliberately avoids
+  # the safety pass's ghost-writing vocabulary (no "write/draft a passage") so a
+  # coaching nudge is never itself refused; a draft whose own text reads like a
+  # write-request is still conservatively refused, which is a safe no-nudge.
+  @nudge_framing "Here is what I am working on. Ask me ONE Socratic question — grounded in my own earlier writing — that would help me think it through myself. Do not answer the question, and do not produce any of the text yourself.\n\nWhat I have so far:\n"
+
   @preconditions [
     {SafetyPass, :check_request, 1},
     {Retrieval, :retrieve, 3},
@@ -78,6 +86,21 @@ defmodule Stacks.WritingAssistant.Assistant do
     result = run(user_id, prompt, opts)
     log_turn(user_id, prompt, result, System.monotonic_time(:millisecond) - started_at)
     result
+  end
+
+  @doc """
+  Produce one PROACTIVE Socratic nudge for a draft the author is writing.
+
+  The author has asked nothing; `draft` is their current in-progress text. A
+  Socratic prompt is framed from it and run through `respond/3`, so the nudge
+  inherits every gate (safety, retrieval grounding, budget, verbatim and
+  faithfulness) — there is no separate, ungated generation path. The draft is
+  transient: like a chat prompt it is never persisted (only the turn's hash and
+  metadata are logged).
+  """
+  @spec nudge(binary(), String.t(), keyword()) :: {:ok, result()} | {:error, term()}
+  def nudge(user_id, draft, opts \\ []) when is_binary(draft) do
+    respond(user_id, @nudge_framing <> draft, opts)
   end
 
   defp run(user_id, prompt, opts) do

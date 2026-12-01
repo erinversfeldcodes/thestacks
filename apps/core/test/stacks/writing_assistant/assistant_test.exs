@@ -106,4 +106,25 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     assert turn.span_count == 0
     assert is_nil(turn.grounded)
   end
+
+  test "nudge/3 runs the draft through the same gated path as chat — grounded, gated, logged" do
+    user = insert(:user)
+    seed_chunk(user.id, "the moors were cold and misty at dawn")
+
+    {:ok, result} =
+      Assistant.nudge(
+        user.id,
+        "The moors stretched grey and cold at dawn, and the mist clung to the heather."
+      )
+
+    # Retrieval ran and the output gate ran — grounded spans and a boolean
+    # grounded flag prove the nudge went through respond/3, not a raw model call.
+    assert is_binary(result.response)
+    assert is_boolean(result.grounded)
+    assert "the moors were cold and misty at dawn" in result.spans
+
+    # And it was logged like any turn — respond/3's log_turn ran on the nudge path.
+    turn = Repo.get_by(TurnLog, user_id: user.id)
+    assert turn.outcome in TurnLog.outcomes()
+  end
 end

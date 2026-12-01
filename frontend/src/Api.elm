@@ -201,6 +201,7 @@ module Api exposing
     , needsAdminElevationOf
     , notificationPreferencesDecoder
     , notificationsRequest
+    , nudgeRequest
     , onboardingStatusDecoder
     , onboardingStatusRequest
     , peopleSearchDecoder
@@ -1918,6 +1919,18 @@ chatRequest postId prompt =
     { method = "POST"
     , url = Api.Url.path [ "api", "blog", "posts", postId, "chat" ] []
     , body = JsonBody (Encode.object [ ( "prompt", Encode.string prompt ) ])
+    }
+
+
+{-| A proactive nudge request. Same SSE shape as `chatRequest`, but the server
+frames the Socratic prompt from the author's current `draft` instead of a typed
+message.
+-}
+nudgeRequest : String -> String -> RequestSpec
+nudgeRequest postId draft =
+    { method = "POST"
+    , url = Api.Url.path [ "api", "blog", "posts", postId, "nudge" ] []
+    , body = JsonBody (Encode.object [ ( "draft", Encode.string draft ) ])
     }
 
 

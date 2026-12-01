@@ -182,7 +182,30 @@ update msg model maybeToken =
                                             }
                                         )
                     in
-                    ( { model | saving = Loading }, cmd, NoOut )
+                    -- A save is a natural pause: fire one proactive nudge
+                    -- through the SAME gated path as chat (no ungated path).
+                    case model.mode of
+                        Edit postId ->
+                            if String.trim model.body /= "" && model.chatPending == Nothing then
+                                ( { model | saving = Loading, chatPending = Just "Reflecting on your draft" }
+                                , Cmd.batch
+                                    [ cmd
+                                    , Effect.perform
+                                        (Effect.authed (Api.nudgeRequest postId model.body)
+                                            token
+                                            { onExpired = SessionExpiryDetected
+                                            , onResponse = Api.resolveChat >> ChatReceived
+                                            }
+                                        )
+                                    ]
+                                , NoOut
+                                )
+
+                            else
+                                ( { model | saving = Loading }, cmd, NoOut )
+
+                        New ->
+                            ( { model | saving = Loading }, cmd, NoOut )
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )

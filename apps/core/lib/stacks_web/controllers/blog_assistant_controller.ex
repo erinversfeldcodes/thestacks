@@ -45,6 +45,35 @@ defmodule StacksWeb.BlogAssistantController do
     conn |> put_status(400) |> json(%{error: "a string `prompt` is required"})
   end
 
+  # A proactive nudge: the author has typed nothing, so the request carries the
+  # current `draft` and the server frames the Socratic prompt. Same gated path,
+  # same stream shape as `chat/2`.
+  def nudge(conn, %{"id" => post_id, "draft" => draft}) when is_binary(draft) do
+    user = Guardian.Plug.current_resource(conn)
+    ensure_session(user.id, post_id)
+
+    conn =
+      conn
+      |> put_resp_content_type("text/event-stream")
+      |> put_resp_header("cache-control", "no-cache")
+      |> send_chunked(200)
+      |> sse("ack", %{"post_id" => post_id})
+
+    case Assistant.nudge(user.id, draft) do
+      {:ok, result} ->
+        conn
+        |> sse("message", message_event(result))
+        |> sse("done", %{})
+
+      {:error, reason} ->
+        sse(conn, "error", %{"reason" => reason_string(reason)})
+    end
+  end
+
+  def nudge(conn, _params) do
+    conn |> put_status(400) |> json(%{error: "a string `draft` is required"})
+  end
+
   defp message_event(result) do
     %{
       "response" => result.response,
