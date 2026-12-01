@@ -227,5 +227,7 @@ def main(docs_dir: str, user_id: str, holdout: int = 2) -> None:
         print("\nSHIP: the adapter cleared the privacy gate. (RAG-only remains available.)")
     else:
         print("\nDO NOT SHIP -- RAG-only stays the default. Reasons:")
-        for reason in result["reasons"]:
+        reasons = result["reasons"]
+        assert isinstance(reasons, list)
+        for reason in reasons:
             print(f"  - {reason}")
