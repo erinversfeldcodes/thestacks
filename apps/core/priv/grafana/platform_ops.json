@@ -1654,6 +1654,55 @@
           "legendFormat": "p95 acknowledgement"
         }
       ]
+    },
+    {
+      "id": 36,
+      "type": "timeseries",
+      "title": "Writing-assistant retrieval grounding",
+      "description": "WHAT: rate of writing-assistant retrievals over the author's own corpus, split by whether anything was found (grounded true/false). HOW: rate over stacks_writing_assistant_retrieval_count_total, emitted once per turn's retrieval; the value is retrievals-per-second by outcome. MEANS: grounded=true is a turn backed by the author's own writing, grounded=false a turn with nothing of theirs behind it. WATCH: a rising grounded=false share is the drift signal — an empty or mis-embedded corpus, or a vision/embed outage — not a healthy turn; cross-check the vision request/exception panels for an embed outage.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 200
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (grounded) (rate(stacks_writing_assistant_retrieval_count_total{app=\"$app\"}[$__rate_interval]))",
+          "legendFormat": "{{grounded}}"
+        }
+      ]
     }
   ]
 }

@@ -205,7 +205,13 @@ defmodule Core.PromEx.MetricAudience do
     "stacks_upload_phase_stop_duration_milliseconds" => :public,
     # Time to the stream's first SSE event — the acknowledgement bound (< 1s).
     "stacks_upload_ack_duration_milliseconds" => :public,
-    "stacks_vision_request_exception_count_total" => :public
+    "stacks_vision_request_exception_count_total" => :public,
+    # Writing-assistant retrieval grounding. :public like the other aggregate
+    # outcome counters: the only dimension is `grounded` (a two-valued literal),
+    # and no corpus text, query, session or user reaches a label. It is the
+    # grounded-rate signal, which is operational health rather than anything
+    # sensitive.
+    "stacks_writing_assistant_retrieval_count_total" => :public
   }
 
   @type audience :: :public | :own | :break_glass

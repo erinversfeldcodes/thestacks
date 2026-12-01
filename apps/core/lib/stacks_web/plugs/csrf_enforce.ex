@@ -40,7 +40,7 @@ defmodule StacksWeb.Plugs.CsrfEnforce do
 
       ## ⛔ What it does NOT protect, stated because a reader will assume otherwise
 
-      It runs on the `:api` pipeline: **88 of 98** state-changing routes. The 4
+      It runs on the `:api` pipeline: **89 of 99** state-changing routes. The 4
       `partner_auth` routes carry an Argon2 key and no cookie — no ambient
       authority to borrow, so not CSRF targets — and the 5 `/api/test/*` helpers
       are unreachable in production. `scripts/check-csrf-scope.sh` holds those

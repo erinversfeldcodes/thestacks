@@ -101,6 +101,11 @@ defmodule Core.PromEx.MetricLabelTest do
     failed_step: "the name of the erasure step that failed — a Multi step key",
     feature: "consent feature key, whitelisted before it reaches consent",
     fuse_name: "circuit-breaker name, one per declared breaker",
+    grounded:
+      ~s|whether a writing-assistant retrieval found at least one span in the author's own | <>
+        ~s|corpus — exactly "true" or "false", computed in code as `to_string(span_count > 0)` | <>
+        ~s|at the emit site, so the value set is two literals and nothing from the corpus or the | <>
+        ~s|query reaches the label|,
     enforces:
       "SameSite enforcement of the requesting client: exactly three atoms " <>
         "(:enforces / :does_not_enforce / :unknown) returned by " <>

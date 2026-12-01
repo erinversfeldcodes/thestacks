@@ -7,7 +7,7 @@ defmodule StacksWeb.BlogAssistantControllerTest do
   alias Stacks.Accounts.Guardian
   alias Stacks.AI.TogetherClient
   alias Stacks.GDPR.Consent
-  alias Stacks.WritingAssistant.{Assistant, Embedding, Session}
+  alias Stacks.WritingAssistant.{Assistant, Embedding, Session, TurnFeedback}
 
   defp authed(conn, user) do
     {:ok, token, _} = Guardian.encode_and_sign(user)
@@ -72,5 +72,71 @@ defmodule StacksWeb.BlogAssistantControllerTest do
 
       assert json_response(conn, 403)
     end
+  end
+
+  describe "POST /api/blog/posts/:id/feedback" do
+    setup %{conn: conn} do
+      user = insert(:user)
+      Consent.grant_consent(user.id, "writing_assistant")
+      %{conn: authed(conn, user), user: user}
+    end
+
+    test "rates a turn up against the author's active session", %{conn: conn, user: user} do
+      session = insert(:blog_assistant_session, user: user, status: "active")
+
+      conn =
+        post(conn, "/api/blog/posts/#{Ecto.UUID.generate()}/feedback", %{
+          turn_index: 0,
+          rating: "up",
+          comment: "Helpful."
+        })
+
+      assert %{"feedback_id" => id} = json_response(conn, 201)
+
+      feedback = Repo.get_by(TurnFeedback, session_id: session.id)
+      assert feedback.id == id
+      assert feedback.rating == "up"
+      assert feedback.comment == "Helpful."
+    end
+
+    test "409 when the author has no active session to rate", %{conn: conn} do
+      conn =
+        post(conn, "/api/blog/posts/#{Ecto.UUID.generate()}/feedback", %{
+          turn_index: 0,
+          rating: "up"
+        })
+
+      assert json_response(conn, 409)
+    end
+
+    test "422 on an unknown rating", %{conn: conn, user: user} do
+      insert(:blog_assistant_session, user: user, status: "active")
+
+      conn =
+        post(conn, "/api/blog/posts/#{Ecto.UUID.generate()}/feedback", %{
+          turn_index: 0,
+          rating: "nope"
+        })
+
+      assert json_response(conn, 422)
+    end
+
+    test "400 when turn_index or rating is missing", %{conn: conn} do
+      conn =
+        post(conn, "/api/blog/posts/#{Ecto.UUID.generate()}/feedback", %{rating: "up"})
+
+      assert json_response(conn, 400)
+    end
+  end
+
+  test "WITHOUT writing_assistant consent: feedback is 403", %{conn: conn} do
+    user = insert(:user)
+
+    conn =
+      conn
+      |> authed(user)
+      |> post("/api/blog/posts/#{Ecto.UUID.generate()}/feedback", %{turn_index: 0, rating: "up"})
+
+    assert json_response(conn, 403)
   end
 end

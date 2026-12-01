@@ -18,7 +18,7 @@ defmodule Stacks.WritingAssistant.AssistantTest do
   import Stacks.Factory
 
   alias Core.Repo
-  alias Stacks.WritingAssistant.{Assistant, Embedding, TurnLog}
+  alias Stacks.WritingAssistant.{Assistant, Embedding, RetrievalLog, TurnLog}
 
   # The seeded chunk's vector matches the mock /embed query vector (all 0.5), so
   # retrieval returns it as the nearest neighbour.
@@ -94,6 +94,37 @@ defmodule Stacks.WritingAssistant.AssistantTest do
 
     refute Enum.any?(values, &(is_binary(&1) and &1 =~ "xyzzy-marker-7")),
            "a column leaked the prompt text into the turn log"
+  end
+
+  test "respond/3 writes a session-scoped retrieval_log row — span metadata, never the query (§4b)" do
+    user = insert(:user)
+    session = insert(:blog_assistant_session, user: user)
+    seed_chunk(user.id, "the moors were cold and misty at dawn")
+    prompt = "What were the moors like on the night xyzzy-marker-9?"
+
+    {:ok, _result} = Assistant.respond(user.id, prompt, session_id: session.id)
+
+    log = Repo.get_by(RetrievalLog, session_id: session.id)
+    assert log, "respond/3 recorded no retrieval"
+    assert length(log.retrieved_ids) == 1
+    assert length(log.scores) == 1
+
+    # §4b: the author's prompt is not written, so there is nothing to leak.
+    assert is_nil(log.query)
+
+    values = log |> Map.from_struct() |> Map.values()
+
+    refute Enum.any?(values, &(is_binary(&1) and &1 =~ "xyzzy-marker-9")),
+           "a column leaked the author's query into the retrieval log"
+  end
+
+  test "respond/3 without a session records the metric but writes no retrieval_log row" do
+    user = insert(:user)
+    seed_chunk(user.id, "the moors were cold and misty at dawn")
+
+    {:ok, _result} = Assistant.respond(user.id, "What were the moors like?")
+
+    assert Repo.aggregate(RetrievalLog, :count) == 0
   end
 
   test "a ghost-writing refusal is logged as refused_ghostwriting with no spans" do

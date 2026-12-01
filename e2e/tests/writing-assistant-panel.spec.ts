@@ -61,7 +61,9 @@ test("the writing-assistant panel drives a turn in the blog editor", async ({
     { timeout: 15000 },
   );
   await page.getByRole("button", { name: "Save Draft" }).click();
-  expect((await created).status(), "POST /api/blog/posts").toBe(201);
+  const createdResp = await created;
+  expect(createdResp.status(), "POST /api/blog/posts").toBe(201);
+  const postId = (await createdResp.json()).post.id;
 
   // Edit mode now: the chat input is live.
   const input = page.locator(".writing-assistant__input");
@@ -101,6 +103,18 @@ test("the writing-assistant panel drives a turn in the blog editor", async ({
     page.getByText("Reflecting on your draft"),
     "an Edit-mode save fires a proactive nudge",
   ).toBeVisible({ timeout: 15000 });
+
+  // A reader rates a turn up. The endpoint scopes the rating to the author's
+  // own active session (opened by the turns above), so this drives the
+  // turn_feedback observability path end to end over a real HTTP request. The
+  // CSRF proof is added by the fixtures init script, like every other write.
+  const feedback = await apiCallFromPage(
+    page,
+    "POST",
+    `/api/blog/posts/${postId}/feedback`,
+    { turn_index: 0, rating: "up", comment: "This helped me think it through." },
+  );
+  expect(feedback.status, "POST feedback for a turn").toBe(201);
 
   await expect(page.locator(".error")).toHaveCount(0);
 });

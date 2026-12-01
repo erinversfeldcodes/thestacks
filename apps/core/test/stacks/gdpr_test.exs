@@ -569,6 +569,13 @@ defmodule Stacks.GDPRTest do
       "stg_transactions.sql" => ~w(payment_provider_ref shipping_provider_ref),
       "stg_invite_codes.sql" => ~w(note invited_email code_hash),
       "stg_library_imports.sql" => ~w(filename),
+      # The writing-assistant corpus is the most sensitive text the platform
+      # holds; §4b keeps it and the author's own query out of the warehouse. The
+      # `query` column exists on the retrieval_log source and `comment` on the
+      # turn_feedback source, but the staging views must drop both free-text
+      # columns — a regenerated view that reselects them is still a leak.
+      "stg_retrieval_log.sql" => ~w(query),
+      "stg_turn_feedback.sql" => ~w(comment),
       "stg_users.sql" =>
         ~w(password_hash password_reset_token email_confirmation_token password_reset_sent_at failed_login_count failed_login_first_at locked_until),
       "stg_partners.sql" => ~w(hmac_secret)

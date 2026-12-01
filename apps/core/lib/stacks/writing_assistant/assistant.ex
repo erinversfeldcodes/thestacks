@@ -22,7 +22,7 @@ defmodule Stacks.WritingAssistant.Assistant do
   """
 
   alias Stacks.AI.{Budget, Client, TogetherClient}
-  alias Stacks.WritingAssistant.{OutputGate, Retrieval, SafetyPass, TurnLog}
+  alias Stacks.WritingAssistant.{OutputGate, Retrieval, RetrievalLogger, SafetyPass, TurnLog}
 
   require Logger
 
@@ -146,7 +146,15 @@ defmodule Stacks.WritingAssistant.Assistant do
   defp classify({:error, _reason}), do: {"llm_error", nil, 0}
 
   defp generate(user_id, prompt, opts) do
-    spans = retrieve_spans(user_id, prompt, opts)
+    results = retrieve(user_id, prompt, opts)
+
+    # Record what the retrieval DID — span count, ids and scores, never the text
+    # or the query — and emit the grounded-rate metric. Persisted only when the
+    # turn runs inside a session (the chat/nudge path threads `:session_id`);
+    # best-effort, so it never changes the turn the reader sees.
+    RetrievalLogger.record(Keyword.get(opts, :session_id), results)
+
+    spans = Enum.map(results, & &1.chunk_text)
 
     case TogetherClient.complete(assemble(prompt, spans), model: dialogue_model()) do
       {:ok, response} -> gate(response, spans)
@@ -154,15 +162,13 @@ defmodule Stacks.WritingAssistant.Assistant do
     end
   end
 
-  defp retrieve_spans(user_id, prompt, opts) do
+  defp retrieve(user_id, prompt, opts) do
     case embed_query(prompt) do
       {:ok, vector} ->
-        user_id
-        |> Retrieval.retrieve(vector,
+        Retrieval.retrieve(user_id, vector,
           embedding_version: @embedding_version,
           k: Keyword.get(opts, :k, @default_k)
         )
-        |> Enum.map(& &1.chunk_text)
 
       :error ->
         []

@@ -231,6 +231,7 @@ defmodule CoreWeb.Router do
     post "/writing/chunks/:embedding_id/annotations", WritingController, :annotate_chunk
     post "/blog/posts/:id/chat", BlogAssistantController, :chat
     post "/blog/posts/:id/nudge", BlogAssistantController, :nudge
+    post "/blog/posts/:id/feedback", BlogAssistantController, :feedback
   end
 
   scope "/api", StacksWeb do

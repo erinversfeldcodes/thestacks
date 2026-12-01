@@ -117,7 +117,7 @@ defmodule Core.PromEx.Plugins.Stacks do
           [:stacks, :auth, :csrf_proof, :count, :total],
           event_name: [:stacks, :auth, :csrf_proof],
           description:
-            "State-changing requests by whether they carried a usable double-submit proof (proven/absent_header/absent_cookie/mismatched), with safe methods counted as `safe` so the series has a denominator. Emitted BEFORE any enforcement exists, so the decision to start rejecting is a reading rather than a judgement: enforcement goes on when absent_header holds at zero over real traffic. The two absent outcomes are separate because they are different bugs — absent_header is a client that did not send the proof, absent_cookie a browser that never received one. SCOPE: the `:api` pipeline only, which is 88 of 98 state-changing routes; the 4 partner_auth routes carry an Argon2 key and no cookie, and the 6 /api/test/* helpers are not reachable in production. A zero here is a statement about those 88, not about all writes.",
+            "State-changing requests by whether they carried a usable double-submit proof (proven/absent_header/absent_cookie/mismatched), with safe methods counted as `safe` so the series has a denominator. Emitted BEFORE any enforcement exists, so the decision to start rejecting is a reading rather than a judgement: enforcement goes on when absent_header holds at zero over real traffic. The two absent outcomes are separate because they are different bugs — absent_header is a client that did not send the proof, absent_cookie a browser that never received one. SCOPE: the `:api` pipeline only, which is 89 of 99 state-changing routes; the 4 partner_auth routes carry an Argon2 key and no cookie, and the 6 /api/test/* helpers are not reachable in production. A zero here is a statement about those 89, not about all writes.",
           tags: [:outcome]
         ),
         counter(
@@ -258,6 +258,22 @@ defmodule Core.PromEx.Plugins.Stacks do
           event_name: [:stacks, :ai, :together_completion],
           description:
             "Successful Together AI chat completions — the billable unit the cost page counts."
+        ),
+        # ⛔ THE GROUNDED-RATE / DRIFT SIGNAL, and the reason this path carries a
+        # metric at all: a turn is supposed to be grounded in the author's own
+        # corpus, so a rising grounded=false share is the assistant answering with
+        # nothing of theirs behind it (an empty or mis-embedded corpus, or a
+        # vision/embed outage). ⚠️ NO corpus text and NO query reach a label — the
+        # only dimension is `grounded`, a two-valued literal computed in code from
+        # the span count. The retrieved spans are the author's private writing and
+        # §4b keeps them out of logs, traces and the warehouse; a counter of
+        # whether a retrieval grounded says nothing about what it found.
+        counter(
+          [:stacks, :writing_assistant, :retrieval, :count, :total],
+          event_name: [:stacks, :writing_assistant, :retrieval],
+          description:
+            "Writing-assistant retrievals over the author's own corpus, by whether anything was found (grounded true/false). One per turn's retrieval. grounded=false is the drift signal — the assistant answering without the author's own writing behind it; a rising share means an empty/mis-embedded corpus or an embed outage, not a healthy turn.",
+          tags: [:grounded]
         ),
         counter(
           [:stacks, :discovery, :brave_search, :count, :total],

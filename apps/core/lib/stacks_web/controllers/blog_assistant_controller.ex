@@ -15,13 +15,13 @@ defmodule StacksWeb.BlogAssistantController do
 
   alias Core.Repo
   alias Stacks.Accounts.Guardian
-  alias Stacks.WritingAssistant.{Assistant, Session}
+  alias Stacks.WritingAssistant.{Assistant, Feedback, Session}
 
   plug StacksWeb.Plugs.ConsentCheck, feature: "writing_assistant"
 
   def chat(conn, %{"id" => post_id, "prompt" => prompt}) when is_binary(prompt) do
     user = Guardian.Plug.current_resource(conn)
-    ensure_session(user.id, post_id)
+    session = ensure_session(user.id, post_id)
 
     conn =
       conn
@@ -30,7 +30,7 @@ defmodule StacksWeb.BlogAssistantController do
       |> send_chunked(200)
       |> sse("ack", %{"post_id" => post_id})
 
-    case Assistant.respond(user.id, prompt) do
+    case Assistant.respond(user.id, prompt, session_id: session.id) do
       {:ok, result} ->
         conn
         |> sse("message", message_event(result))
@@ -50,7 +50,7 @@ defmodule StacksWeb.BlogAssistantController do
   # same stream shape as `chat/2`.
   def nudge(conn, %{"id" => post_id, "draft" => draft}) when is_binary(draft) do
     user = Guardian.Plug.current_resource(conn)
-    ensure_session(user.id, post_id)
+    session = ensure_session(user.id, post_id)
 
     conn =
       conn
@@ -59,7 +59,7 @@ defmodule StacksWeb.BlogAssistantController do
       |> send_chunked(200)
       |> sse("ack", %{"post_id" => post_id})
 
-    case Assistant.nudge(user.id, draft) do
+    case Assistant.nudge(user.id, draft, session_id: session.id) do
       {:ok, result} ->
         conn
         |> sse("message", message_event(result))
@@ -72,6 +72,31 @@ defmodule StacksWeb.BlogAssistantController do
 
   def nudge(conn, _params) do
     conn |> put_status(400) |> json(%{error: "a string `draft` is required"})
+  end
+
+  # A reader rates a turn up or down. Scoped to the author's own active session
+  # inside `Feedback.record/2` — the path's `:id` (the post) is not the session,
+  # and the session is never taken from the caller. Consent-gated like the rest
+  # of the controller.
+  def feedback(conn, %{"turn_index" => turn_index, "rating" => rating} = params) do
+    user = Guardian.Plug.current_resource(conn)
+
+    attrs = %{turn_index: turn_index, rating: rating, comment: Map.get(params, "comment")}
+
+    case Feedback.record(user.id, attrs) do
+      {:ok, feedback} ->
+        conn |> put_status(201) |> json(%{feedback_id: feedback.id})
+
+      {:error, :no_active_session} ->
+        conn |> put_status(409) |> json(%{error: "no_active_session"})
+
+      {:error, %Ecto.Changeset{}} ->
+        conn |> put_status(422) |> json(%{error: "invalid_feedback"})
+    end
+  end
+
+  def feedback(conn, _params) do
+    conn |> put_status(400) |> json(%{error: "a `turn_index` and `rating` are required"})
   end
 
   defp message_event(result) do
