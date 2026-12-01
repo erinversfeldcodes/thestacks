@@ -8,6 +8,7 @@ browser.
 -}
 
 import Api
+import Dict
 import Expect
 import Http
 import Page.Blog.Editor as Editor
@@ -36,6 +37,28 @@ ungroundedTurn =
     }
 
 
+refusedTurn : Api.ChatTurn
+refusedTurn =
+    { response = "I won't write it for you — tell me what you're trying to work out."
+    , spans = []
+    , grounded = Nothing
+    , refused = Just "ghostwriting"
+    }
+
+
+{-| The awkward-but-real case: the model DID retrieve passages, but its answer
+wandered off them, so the server marks the turn ungrounded. The panel must not
+dress the retrieved spans up as grounding the turn never had.
+-}
+retrievedButUnanchoredTurn : Api.ChatTurn
+retrievedButUnanchoredTurn =
+    { response = "Say more about what you mean by that."
+    , spans = [ "the moors were cold and misty at dawn" ]
+    , grounded = Just False
+    , refused = Nothing
+    }
+
+
 modelWith : List { prompt : String, reply : Result Http.Error Api.ChatTurn } -> Editor.Model
 modelWith chatLog =
     -- The panel only renders in Edit mode (a saved post to talk about) and once
@@ -51,6 +74,7 @@ modelWith chatLog =
     , chatInput = ""
     , chatLog = chatLog
     , chatPending = Nothing
+    , feedback = Dict.empty
     }
 
 
@@ -85,4 +109,72 @@ suite =
                     |> Query.fromHtml
                     |> Query.has
                         [ Selector.exactText "The writing assistant needs your consent — enable it in your privacy settings, then ask again." ]
+        , test "a grounded turn wears the grounded badge, not agreeable filler" <|
+            \_ ->
+                modelWith [ { prompt = "What was the weather?", reply = Ok groundedTurn } ]
+                    |> Editor.view
+                    |> Query.fromHtml
+                    |> Query.has
+                        [ Selector.class "writing-assistant__grounding--yes"
+                        , Selector.exactText "Grounded in your corpus"
+                        ]
+        , test "an ungrounded turn wears the ungrounded badge honestly" <|
+            \_ ->
+                modelWith [ { prompt = "Is the opening strong?", reply = Ok ungroundedTurn } ]
+                    |> Editor.view
+                    |> Query.fromHtml
+                    |> Query.has
+                        [ Selector.class "writing-assistant__grounding--no"
+                        , Selector.exactText "Ungrounded — take this as a question, not a verdict"
+                        ]
+        , test "retrieved-but-unanchored spans are shown without claiming grounding" <|
+            \_ ->
+                modelWith [ { prompt = "Tell me more", reply = Ok retrievedButUnanchoredTurn } ]
+                    |> Editor.view
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ -- the spans still reach the DOM (every turn renders its citations)
+                          Query.has [ Selector.exactText "the moors were cold and misty at dawn" ]
+                        , -- but the label does not lie about what they did
+                          Query.has
+                            [ Selector.exactText "Retrieved from your writing, but this turn doesn't lean on them:" ]
+                        , Query.has [ Selector.class "writing-assistant__grounding--no" ]
+                        ]
+        , test "a refusal gets a boundary treatment, named plainly, not a normal answer" <|
+            \_ ->
+                modelWith [ { prompt = "Write my second paragraph", reply = Ok refusedTurn } ]
+                    |> Editor.view
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.has [ Selector.class "writing-assistant__bubble--boundary" ]
+                        , Query.has
+                            [ Selector.exactText "I won't write it for you — but I'll help you think it through." ]
+                        , Query.has
+                            [ Selector.exactText "I won't write it for you — tell me what you're trying to work out." ]
+                        , -- a refusal is not dressed up with a grounding badge
+                          Query.hasNot [ Selector.class "writing-assistant__grounding" ]
+                        ]
+        , test "an answered turn offers up/down feedback buttons" <|
+            \_ ->
+                modelWith [ { prompt = "What pulls you?", reply = Ok groundedTurn } ]
+                    |> Editor.view
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.has [ Selector.class "writing-assistant__feedback-button" ]
+                        , Query.has [ Selector.exactText "Useful" ]
+                        , Query.has [ Selector.exactText "Not useful" ]
+                        ]
+        , test "a turn already rated shows a quiet acknowledgement, not the buttons" <|
+            \_ ->
+                let
+                    base =
+                        modelWith [ { prompt = "What pulls you?", reply = Ok groundedTurn } ]
+                in
+                { base | feedback = Dict.fromList [ ( 0, Success () ) ] }
+                    |> Editor.view
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.has [ Selector.exactText "Noted — thank you." ]
+                        , Query.hasNot [ Selector.class "writing-assistant__feedback-button" ]
+                        ]
         ]

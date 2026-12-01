@@ -10,9 +10,10 @@ module Page.Blog.Editor exposing
 
 import Api
 import Components.SaveButton as SaveButton
+import Dict exposing (Dict)
 import Effect
-import Html exposing (Html, a, aside, blockquote, button, div, h1, h2, label, option, p, select, text, textarea)
-import Html.Attributes exposing (class, disabled, href, placeholder, rows, selected, value)
+import Html exposing (Html, a, aside, blockquote, button, div, h1, h2, label, option, p, select, span, text, textarea)
+import Html.Attributes exposing (attribute, class, disabled, href, placeholder, rows, selected, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Http
 import Json.Decode as Decode
@@ -44,6 +45,13 @@ type alias Model =
     , chatInput : String
     , chatLog : List ChatExchange
     , chatPending : Maybe String
+
+    -- A reader's up/down rating per turn, keyed by the turn's index in
+    -- `chatLog`. Absent = not yet rated; `Loading` while the POST is in
+    -- flight; `Success` once the server has recorded it; `Failure` lets the
+    -- author try again. One rating per turn — a second tap on a settled turn
+    -- is ignored.
+    , feedback : Dict Int (RemoteData Http.Error ())
     }
 
 
@@ -66,6 +74,8 @@ type Msg
     | SetChatInput String
     | SendChat
     | ChatReceived (Result Http.Error Api.ChatTurn)
+    | RateTurn Int String
+    | FeedbackSent Int (Result Http.Error ())
 
 
 type OutMsg
@@ -88,6 +98,7 @@ init mode maybeToken =
             , chatInput = ""
             , chatLog = []
             , chatPending = Nothing
+            , feedback = Dict.empty
             }
 
         cmd =
@@ -401,6 +412,49 @@ update msg model maybeToken =
             , NoOut
             )
 
+        RateTurn index rating ->
+            case ( model.mode, maybeToken ) of
+                ( Edit postId, Just token ) ->
+                    -- One rating per turn: a tap on a turn already rated or
+                    -- mid-flight is ignored; a failed rating may be retried.
+                    case Dict.get index model.feedback of
+                        Just Loading ->
+                            ( model, Cmd.none, NoOut )
+
+                        Just (Success ()) ->
+                            ( model, Cmd.none, NoOut )
+
+                        _ ->
+                            ( { model | feedback = Dict.insert index Loading model.feedback }
+                            , Effect.perform
+                                (Effect.authed (Api.feedbackRequest postId index rating)
+                                    token
+                                    { onExpired = SessionExpiryDetected
+                                    , onResponse = Api.resolveWhatever >> FeedbackSent index
+                                    }
+                                )
+                            , NoOut
+                            )
+
+                -- No post to talk about, or no session: nothing to rate.
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        FeedbackSent index result ->
+            let
+                settled =
+                    case result of
+                        Ok () ->
+                            Success ()
+
+                        Err err ->
+                            Failure err
+            in
+            ( { model | feedback = Dict.insert index settled model.feedback }
+            , Cmd.none
+            , NoOut
+            )
+
 
 view : Model -> Html Msg
 view model =
@@ -569,12 +623,12 @@ viewChatLog model =
 
         _ ->
             div [ class "writing-assistant__log" ]
-                (List.map viewExchange model.chatLog ++ pending)
+                (List.indexedMap (viewExchange model.feedback) model.chatLog ++ pending)
 
 
-viewExchange : ChatExchange -> Html Msg
-viewExchange exchange =
-    viewExchangeRow exchange.prompt (viewReply exchange.reply)
+viewExchange : Dict Int (RemoteData Http.Error ()) -> Int -> ChatExchange -> Html Msg
+viewExchange feedback index exchange =
+    viewExchangeRow exchange.prompt (viewReply index feedback exchange.reply)
 
 
 viewExchangeRow : String -> Html Msg -> Html Msg
@@ -591,11 +645,11 @@ viewThinking =
         [ text "Thinking…" ]
 
 
-viewReply : Result Http.Error Api.ChatTurn -> Html Msg
-viewReply reply =
+viewReply : Int -> Dict Int (RemoteData Http.Error ()) -> Result Http.Error Api.ChatTurn -> Html Msg
+viewReply index feedback reply =
     case reply of
         Ok turn ->
-            viewTurn turn
+            viewTurn index feedback turn
 
         Err (Http.BadStatus 403) ->
             -- The chat is consent-gated; a 403 here is `consent_required`, not a
@@ -608,12 +662,62 @@ viewReply reply =
                 [ text "I couldn't answer that just now — try again in a moment." ]
 
 
-viewTurn : Api.ChatTurn -> Html Msg
-viewTurn turn =
-    div [ class "writing-assistant__bubble writing-assistant__bubble--assistant" ]
-        [ p [ class "writing-assistant__response" ] [ text turn.response ]
-        , viewCitations turn
-        ]
+{-| A completed assistant turn. A refusal (ghost-writing, verbatim) is NOT
+dressed up as a normal answer: it gets its own boundary treatment that names the
+line it won't cross, which is the anti-sycophantic point. A real answer carries
+an honest grounding badge — straight off the server's `grounded` flag, which it
+does not get to overstate — and its retrieved citation spans.
+-}
+viewTurn : Int -> Dict Int (RemoteData Http.Error ()) -> Api.ChatTurn -> Html Msg
+viewTurn index feedback turn =
+    case turn.refused of
+        Just reason ->
+            div [ class "writing-assistant__bubble writing-assistant__bubble--boundary" ]
+                [ p [ class "writing-assistant__boundary-label" ] [ text (refusalLabel reason) ]
+                , p [ class "writing-assistant__response" ] [ text turn.response ]
+                , viewFeedbackRow index feedback
+                ]
+
+        Nothing ->
+            div [ class "writing-assistant__bubble writing-assistant__bubble--assistant" ]
+                [ p [ class "writing-assistant__response" ] [ text turn.response ]
+                , viewGrounding turn.grounded
+                , viewCitations turn
+                , viewFeedbackRow index feedback
+                ]
+
+
+{-| A short, plain header naming the boundary — not an apology, not agreeable
+filler. The coaching redirect the server returned is shown below it as the
+response body.
+-}
+refusalLabel : String -> String
+refusalLabel reason =
+    case reason of
+        "ghostwriting" ->
+            "I won't write it for you — but I'll help you think it through."
+
+        "verbatim" ->
+            "I won't read your own prose back to you."
+
+        _ ->
+            "That one I have to decline."
+
+
+{-| The server's `grounded` flag, surfaced plainly on every answered turn. The
+assistant does not get to claim it stands on the author's corpus when it does
+not — an ungrounded turn says so, in its own words.
+-}
+viewGrounding : Maybe Bool -> Html Msg
+viewGrounding grounded =
+    case grounded of
+        Just True ->
+            p [ class "writing-assistant__grounding writing-assistant__grounding--yes" ]
+                [ text "Grounded in your corpus" ]
+
+        _ ->
+            p [ class "writing-assistant__grounding writing-assistant__grounding--no" ]
+                [ text "Ungrounded — take this as a question, not a verdict" ]
 
 
 viewCitations : Api.ChatTurn -> Html Msg
@@ -631,14 +735,80 @@ viewCitations turn =
                 spans ->
                     div [ class "writing-assistant__citations" ]
                         (p [ class "writing-assistant__citations-label" ]
-                            [ text "Grounded in your own writing:" ]
+                            [ text (citationsLabel turn.grounded) ]
                             :: List.map viewCitation spans
                         )
+
+
+{-| The label over the retrieved spans tells the truth about how they were
+used: a grounded turn leaned on them; an ungrounded one merely retrieved them
+and wandered off, and must not claim otherwise.
+-}
+citationsLabel : Maybe Bool -> String
+citationsLabel grounded =
+    case grounded of
+        Just True ->
+            "Grounded in your own writing:"
+
+        _ ->
+            "Retrieved from your writing, but this turn doesn't lean on them:"
 
 
 viewCitation : String -> Html Msg
 viewCitation passage =
     blockquote [ class "writing-assistant__citation" ] [ text passage ]
+
+
+{-| Per-turn feedback: usefulness, not enjoyment. Two buttons, no comment box
+(friction the design deliberately omits). One rating settles the row to a quiet
+acknowledgement; a failed send leaves the buttons live to retry.
+-}
+viewFeedbackRow : Int -> Dict Int (RemoteData Http.Error ()) -> Html Msg
+viewFeedbackRow index feedback =
+    case Dict.get index feedback of
+        Just (Success ()) ->
+            p [ class "writing-assistant__feedback-thanks" ]
+                [ text "Noted — thank you." ]
+
+        Just Loading ->
+            div [ class "writing-assistant__feedback" ]
+                [ feedbackButton index "up" True
+                , feedbackButton index "down" True
+                ]
+
+        Just (Failure _) ->
+            div [ class "writing-assistant__feedback" ]
+                [ feedbackButton index "up" False
+                , feedbackButton index "down" False
+                , span [ class "writing-assistant__feedback-error" ]
+                    [ text "Couldn't record that — try again." ]
+                ]
+
+        _ ->
+            div [ class "writing-assistant__feedback" ]
+                [ feedbackButton index "up" False
+                , feedbackButton index "down" False
+                ]
+
+
+feedbackButton : Int -> String -> Bool -> Html Msg
+feedbackButton index rating busy =
+    let
+        ( label_, aria ) =
+            if rating == "up" then
+                ( "Useful", "Mark this turn useful" )
+
+            else
+                ( "Not useful", "Mark this turn not useful" )
+    in
+    button
+        [ class "writing-assistant__feedback-button"
+        , type_ "button"
+        , attribute "aria-label" aria
+        , onClick (RateTurn index rating)
+        , disabled busy
+        ]
+        [ text label_ ]
 
 
 viewChatInput : Model -> Html Msg

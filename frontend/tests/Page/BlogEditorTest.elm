@@ -1,6 +1,7 @@
 module Page.BlogEditorTest exposing (suite)
 
 import Api
+import Dict
 import Expect
 import Http
 import Page.Blog.Editor as Editor exposing (Mode(..), Msg(..))
@@ -18,6 +19,14 @@ token =
 newModel : Editor.Model
 newModel =
     Tuple.first (Editor.init New token)
+
+
+{-| Feedback is rated against a turn in a saved post, so the panel is in Edit
+mode (a post to talk about) and loaded.
+-}
+editModel : Editor.Model
+editModel =
+    { newModel | mode = Edit "post-1", loading = Success () }
 
 
 suite : Test
@@ -139,6 +148,52 @@ suite =
                             Editor.update (PublishCompleted "post-123" (Err (Http.BadStatus 500))) newModel token
                     in
                     isFailure model.publishing |> Expect.equal True
+            ]
+        , describe "per-turn feedback"
+            [ test "RateTurn in Edit mode marks the turn Loading while the POST is in flight" <|
+                \_ ->
+                    let
+                        ( model, _, _ ) =
+                            Editor.update (RateTurn 0 "up") editModel token
+                    in
+                    Dict.get 0 model.feedback |> Expect.equal (Just Loading)
+            , test "RateTurn without a token is a no-op (nothing to rate against)" <|
+                \_ ->
+                    let
+                        ( model, _, _ ) =
+                            Editor.update (RateTurn 0 "up") editModel Nothing
+                    in
+                    Dict.get 0 model.feedback |> Expect.equal Nothing
+            , test "RateTurn is ignored once the turn is already rated" <|
+                \_ ->
+                    let
+                        rated =
+                            { editModel | feedback = Dict.fromList [ ( 0, Success () ) ] }
+
+                        ( model, _, _ ) =
+                            Editor.update (RateTurn 0 "down") rated token
+                    in
+                    -- still Success, not knocked back to Loading
+                    Dict.get 0 model.feedback |> Expect.equal (Just (Success ()))
+            , test "FeedbackSent Ok settles the turn to Success" <|
+                \_ ->
+                    let
+                        ( model, _, _ ) =
+                            Editor.update (FeedbackSent 0 (Ok ())) editModel token
+                    in
+                    Dict.get 0 model.feedback |> Expect.equal (Just (Success ()))
+            , test "FeedbackSent Err settles the turn to Failure so it can be retried" <|
+                \_ ->
+                    let
+                        ( model, _, _ ) =
+                            Editor.update (FeedbackSent 0 (Err (Http.BadStatus 500))) editModel token
+                    in
+                    case Dict.get 0 model.feedback of
+                        Just (Failure _) ->
+                            Expect.pass
+
+                        _ ->
+                            Expect.fail "expected the feedback to settle to Failure"
             ]
         ]
 

@@ -8,6 +8,7 @@ an error, never a silently empty turn.
 -}
 
 import Api
+import Api.Url
 import Dict
 import Expect
 import Http
@@ -42,6 +43,28 @@ refusedStream =
 
 suite : Test
 suite =
+    describe "writing-assistant API"
+        [ resolveChatSuite
+        , feedbackRequestSuite
+        ]
+
+
+feedbackRequestSuite : Test
+feedbackRequestSuite =
+    describe "Api.feedbackRequest — rating one turn"
+        [ test "POSTs to the post's feedback path" <|
+            \_ ->
+                let
+                    spec =
+                        Api.feedbackRequest "p1" 2 "down"
+                in
+                ( spec.method, Api.Url.toString spec.url )
+                    |> Expect.equal ( "POST", "/api/blog/posts/p1/feedback" )
+        ]
+
+
+resolveChatSuite : Test
+resolveChatSuite =
     describe "Api.resolveChat — lifting the gated turn out of the SSE body"
         [ test "a grounded turn carries its response and its citation spans" <|
             \_ ->

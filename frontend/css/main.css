@@ -8363,6 +8363,26 @@ h4 {
     font-style: italic;
 }
 
+/* A refusal is a boundary, not a brush-off: it is given its own treatment
+ * rather than masquerading as an ordinary answer — the anti-sycophantic point
+ * made visible, in the dark-academic gold the rest of the warning palette
+ * uses. */
+.writing-assistant__bubble--boundary {
+    align-self: flex-start;
+    max-width: 95%;
+    background: rgba(184, 134, 11, 0.12);
+    border: 1px solid var(--warning);
+    color: var(--text);
+}
+
+.writing-assistant__boundary-label {
+    font-family: var(--font-body);
+    font-size: var(--size-sm);
+    font-weight: 600;
+    color: var(--warning);
+    margin: 0 0 0.4rem;
+}
+
 .writing-assistant__response {
     margin: 0;
     white-space: pre-wrap;
@@ -8436,4 +8456,72 @@ h4 {
 .writing-assistant__send:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+}
+
+/* The grounded flag, surfaced plainly on every answered turn: the assistant
+ * does not get to claim it stands on the author's corpus when it does not. */
+.writing-assistant__grounding {
+    display: inline-block;
+    font-family: var(--font-body);
+    font-size: var(--size-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin: var(--space-2) 0 0;
+    padding: 0.15rem 0.5rem;
+    border-radius: var(--radius-sm);
+}
+
+.writing-assistant__grounding--yes {
+    color: var(--accent-text);
+    background: rgba(74, 124, 89, 0.15);
+}
+
+.writing-assistant__grounding--no {
+    color: var(--warning);
+    background: rgba(184, 134, 11, 0.12);
+}
+
+/* Per-turn feedback: usefulness, not enjoyment. Two quiet buttons, no comment
+ * box — the design omits that friction on purpose. */
+.writing-assistant__feedback {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    margin-top: var(--space-3);
+}
+
+.writing-assistant__feedback-button {
+    padding: 0.3rem 0.7rem;
+    font-family: var(--font-body);
+    font-size: var(--size-xs);
+    color: var(--text-muted);
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: color 0.2s ease-in, border-color 0.2s ease-in;
+}
+
+.writing-assistant__feedback-button:hover:not(:disabled) {
+    color: var(--text);
+    border-color: var(--accent);
+}
+
+.writing-assistant__feedback-button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.writing-assistant__feedback-thanks {
+    margin: var(--space-3) 0 0;
+    font-family: var(--font-body);
+    font-size: var(--size-xs);
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.writing-assistant__feedback-error {
+    font-family: var(--font-body);
+    font-size: var(--size-xs);
+    color: var(--error);
 }

@@ -147,6 +147,7 @@ module Api exposing
     , deleteCommentRequest
     , deleteShelfRequest
     , encodeProfileBody
+    , feedbackRequest
     , foldProgress
     , forgotPasswordRequest
     , getAccountRequest
@@ -1931,6 +1932,30 @@ nudgeRequest postId draft =
     { method = "POST"
     , url = Api.Url.path [ "api", "blog", "posts", postId, "nudge" ] []
     , body = JsonBody (Encode.object [ ( "draft", Encode.string draft ) ])
+    }
+
+
+{-| Rate one writing-assistant turn up or down. The server records the rating
+against the author's OWN active session — the session is resolved server-side
+from the credential, never taken from the caller — and answers `201` with a
+`feedback_id`. `turnIndex` is the turn's position in the panel's chat log; the
+rating is `"up"` or `"down"`, the only two the endpoint accepts.
+
+No `comment` field is sent: the panel captures usefulness, not prose, and a
+comment box is friction the design deliberately omits.
+
+-}
+feedbackRequest : String -> Int -> String -> RequestSpec
+feedbackRequest postId turnIndex rating =
+    { method = "POST"
+    , url = Api.Url.path [ "api", "blog", "posts", postId, "feedback" ] []
+    , body =
+        JsonBody
+            (Encode.object
+                [ ( "turn_index", Encode.int turnIndex )
+                , ( "rating", Encode.string rating )
+                ]
+            )
     }
 
 
