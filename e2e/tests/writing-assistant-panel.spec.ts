@@ -86,5 +86,21 @@ test("the writing-assistant panel drives a turn in the blog editor", async ({
     "the panel renders a second, live assistant turn",
   ).toHaveCount(2, { timeout: 150000 });
 
+  // A save in Edit mode fires a proactive nudge through the same gated path,
+  // surfacing as a third turn the author never typed. Touch the body first so
+  // the Save button is active again.
+  await page
+    .getByPlaceholder("Write your post here...")
+    .fill("A draft the assistant can help me think through — now a little longer.");
+  await page.getByRole("button", { name: "Save Draft" }).click();
+  // The save fires a proactive nudge through the gated path. Its pending marker
+  // proves the client-trigger fired; the model response is already covered by
+  // the two live turns above and is not re-asserted here, so the spec does not
+  // hinge on cold-model latency on a small preview VM.
+  await expect(
+    page.getByText("Reflecting on your draft"),
+    "an Edit-mode save fires a proactive nudge",
+  ).toBeVisible({ timeout: 15000 });
+
   await expect(page.locator(".error")).toHaveCount(0);
 });
