@@ -48,7 +48,10 @@ EXPECTED_POPULATION=42
 # ⚖️ 92 → 93 on 2026-12-01: the blog editor's writing-assistant proactive nudge
 # (save-triggered) sends its request through `Effect.perform` — one genuine new
 # authenticated-write site in a module that already holds a seam, not a conversion.
-MAX_TOTAL_SITES=93
+# ⚖️ 93 → 94 on 2026-12-02: the blog editor's per-turn writing-assistant feedback
+# (thumbs up/down) POSTs through `Effect.perform` — one genuine new authenticated-
+# write site, same shape as the nudge bump above.
+MAX_TOTAL_SITES=94
 
 mode="${1:-}"
 
