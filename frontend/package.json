@@ -4,7 +4,8 @@
   "private": true,
   "overrides": {
     "brace-expansion": "^5.0.12",
-    "chokidar": "^4.0.1"
+    "chokidar": "^4.0.1",
+    "cross-spawn": "^7.1.2"
   },
   "scripts": {
     "build": "elm make src/Main.elm --output=elm.js",
