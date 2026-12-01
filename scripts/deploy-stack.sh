@@ -548,6 +548,7 @@ if [[ "${PROD_MODE}" != 1 ]] && [[ -n "${NEON_CONNECTION_URI:-}" ]]; then
     if ! (cd "$REPO_ROOT/apps/core" && \
             env "${preview_mix_env[@]}" mix deps.get --only prod >/dev/null && \
             env "${preview_mix_env[@]}" mix compile >/dev/null && \
+            { echo "    Re-warming the Neon branch immediately before migrate (it cools during the prod compile above)..."; for _w in 1 2 3 4 5 6 7 8 9 10; do psql "$NEON_CONNECTION_URI" -tAc 'select 1' >/dev/null 2>&1 && break; sleep 3; done; } && \
             env "${preview_mix_env[@]}" mix ecto.migrate); then
         # ⬛ A FAILURE HERE IS THE GATE DOING ITS JOB, not an inconvenience: a
         # migration that cannot apply to cloned staging data is a migration
