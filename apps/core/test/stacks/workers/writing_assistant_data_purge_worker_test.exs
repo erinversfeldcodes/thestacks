@@ -14,6 +14,7 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
   import Stacks.Factory
 
   alias Stacks.Accounts.User
+  alias Stacks.Storage
   alias Stacks.Workers.WritingAssistantDataPurgeWorker
 
   alias Stacks.WritingAssistant.{
@@ -98,6 +99,10 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
     user = insert(:user)
     book = insert(:book)
     g = seed_graph(user, book)
+    # The adapter weights live in object storage; seed them so the test proves the
+    # purge REMOVES them, not just the row — the FK-less worker, like the cascade,
+    # can only reach the object through purge_adapter_artifacts/2.
+    Storage.Mock.seed(g.adapter.storage_ref, "lora-weights")
 
     assert :ok = perform_job(WritingAssistantDataPurgeWorker, %{"user_id" => user.id})
 
@@ -110,6 +115,7 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
     refute Repo.get(UserBookContentAccess, g.access.id)
     refute Repo.get(TurnLog, g.turn.id)
     refute Repo.get(LoraAdapter, g.adapter.id)
+    refute Storage.Mock.get(g.adapter.storage_ref), "the adapter weights survived the purge"
 
     assert Repo.get(BookContentChunk, g.chunk.id)
     assert Repo.get(User, user.id)
@@ -138,6 +144,7 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
 
     _v = seed_graph(victim, book)
     b = seed_graph(bystander, book)
+    Storage.Mock.seed(b.adapter.storage_ref, "lora-weights")
 
     assert :ok = perform_job(WritingAssistantDataPurgeWorker, %{"user_id" => victim.id})
 
@@ -149,6 +156,10 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
     assert Repo.get(Embedding, b.embedding.id)
     assert Repo.get(UserBookContentAccess, b.access.id)
     assert Repo.get(LoraAdapter, b.adapter.id)
+
+    assert Storage.Mock.get(b.adapter.storage_ref),
+           "the bystander's adapter weights were wrongly purged"
+
     assert Repo.get(TurnLog, b.turn.id)
   end
 end
