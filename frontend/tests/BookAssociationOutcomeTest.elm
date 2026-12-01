@@ -357,13 +357,14 @@ suite =
                 \_ ->
                     expectDecodeFailure (envelope [ ( "id", "\"a\"" ), ( "book_id", "\"b\"" ), ( "book_title", "\"T\"" ), ( "confidence", "0.9" ) ])
 
-            -- ⚖️ A missing `confidence` now DECODES as unscored (Nothing), not a
-            -- decode failure. The model returned the association without rating
-            -- it; `Nothing` is distinct from a scored 0.0, which once defaulted
-            -- here and rendered a confident "0% low" badge the model never gave.
-            , test "an association without a confidence decodes as unscored" <|
+            -- ⚖️ A `null` confidence DECODES as unscored (Nothing), not a decode
+            -- failure and not a scored 0.0. The server always sends the key, so
+            -- `null` is how it says the model did not rate the association;
+            -- `Nothing` is distinct from a scored 0.0, which once defaulted here
+            -- and rendered a confident "0% low" badge the model never gave.
+            , test "an association with a null confidence decodes as unscored" <|
                 \_ ->
-                    case Decode.decodeString BlogPost.blogPostShowDecoder (envelope [ ( "id", "\"a\"" ), ( "book_id", "\"b\"" ), ( "book_title", "\"T\"" ), ( "status", "\"confirmed\"" ) ]) of
+                    case Decode.decodeString BlogPost.blogPostShowDecoder (envelope [ ( "id", "\"a\"" ), ( "book_id", "\"b\"" ), ( "book_title", "\"T\"" ), ( "confidence", "null" ), ( "status", "\"confirmed\"" ) ]) of
                         Ok post ->
                             Expect.equal [ Nothing ] (List.map .confidence post.associations)
 

@@ -335,9 +335,11 @@ associationDecoder =
         -- ⚖️ `confidence` is now OPTIONAL: an association the model did not
         -- rate has none, and `Nothing` must stay distinct from a scored 0.0 — a
         -- missing confidence defaulted to 0.0 rendered a confident "0% low"
-        -- badge. Decoded with `Decode.maybe`, so `Nothing` = unscored = no badge.
+        -- badge. The server always sends the key (float or null), so decode it
+        -- with `Decode.nullable`: null = unscored = `Nothing` = no badge, while a
+        -- present-but-malformed value fails loudly instead of silently losing it.
         (Decode.field "book_title" Decode.string)
-        (Decode.maybe (Decode.field "confidence" Decode.float))
+        (Decode.field "confidence" (Decode.nullable Decode.float))
         -- ⬛ `reasoning` IS the exception, and the only honest fallback here:
         -- the controller DELETES the key for a non-owner rather than blanking
         -- it, so its absence is a real server state and carries meaning.
