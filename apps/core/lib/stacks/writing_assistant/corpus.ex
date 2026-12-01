@@ -57,6 +57,9 @@ defmodule Stacks.WritingAssistant.Corpus do
     end
   end
 
+  def import_document(_user_id, _title, _content, format),
+    do: {:error, {:unsupported_format, format}}
+
   # The fast DB writes for one import: create the work row and persist its
   # pre-computed embeddings, under the user scope. The embed is already done in
   # import_document/4, so no DB connection is ever held across it.
@@ -80,9 +83,6 @@ defmodule Stacks.WritingAssistant.Corpus do
       end
     end)
   end
-
-  def import_document(_user_id, _title, _content, format),
-    do: {:error, {:unsupported_format, format}}
 
   @doc "Annotate a whole imported work (tags, exemplar_quality, do_not_retrieve, note)."
   @spec annotate_work(Ecto.UUID.t(), Ecto.UUID.t(), map()) ::
