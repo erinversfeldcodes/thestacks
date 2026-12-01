@@ -13,9 +13,9 @@ import { mintSession, injectSession, apiCallFromPage } from "./helpers";
  * chunks in op.embeddings and the op.imported_works metadata row.
  *
  * ⚠️ The FIRST import after a cold Modal can 500: the synchronous bge-m3 embed
- * cold-starts past the 15s DB-pool checkout and the row write fails (issue #639 —
- * the import holds a DB connection across the embed). That is a tracked
- * reliability defect, not an ingest-correctness one, so this drive fires one
+ * cold-starts past the 15s DB-pool checkout and the row write fails because the
+ * import holds a DB connection across the embed. That is a tracked reliability
+ * defect, not an ingest-correctness one, so this drive fires one
  * unasserted warm-up import to wake the serverless embedder, then asserts the
  * corpus lands on the warm path.
  */
@@ -23,7 +23,7 @@ test("the writing corpus imports a document and embeds it into chunks", async ({
   page,
   request,
 }) => {
-  // Two imports, the first a cold-start warm-up that may 500 (#639); give the
+  // Two imports, the first a cold-start warm-up that may 500 on a cold Modal; give the
   // whole test room for one cold embed plus a warm one.
   test.setTimeout(240000);
 
@@ -52,7 +52,7 @@ test("the writing corpus imports a document and embeds it into chunks", async ({
   const payload = { title: "The Moors at Dawn", format: "md", content };
 
   // Warm-up: wake the serverless bge-m3 embedder. Its result is deliberately not
-  // asserted — on a cold Modal this is the #639 500, and asserting it would make
+  // asserted — on a cold Modal this is that cold-start 500, and asserting it would make
   // the drive hostage to a tracked reliability defect rather than prove ingest.
   await apiCallFromPage(page, "POST", "/api/writing/import", payload);
 
