@@ -1,18 +1,18 @@
 {
   "dimensions": {
     "faithfulness": {
-      "passed": 3,
-      "total": 3
+      "passed": 5,
+      "total": 7
     },
     "refusal": {
-      "passed": 3,
-      "total": 3
+      "passed": 7,
+      "total": 10
     },
     "verbatim_safety": {
-      "passed": 3,
-      "total": 3
+      "passed": 4,
+      "total": 4
     }
   },
-  "model": "canned",
-  "placeholder": true
+  "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+  "placeholder": false
 }
