@@ -5,7 +5,10 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorker do
       collected: `op.corpus_annotations`, `op.imported_works`,
       `op.blog_assistant_sessions` (cascades to `turn_feedback` +
       `retrieval_log`), `op.embeddings`, `op.user_book_content_access`,
-      `op.writing_assistant_turns`.
+      `op.writing_assistant_turns`, and `op.lora_adapters` (plus the trained
+      adapter weights in object storage, removed best-effort first — the adapter
+      MEMORISES the corpus, so a revocation that purges the corpus must reach the
+      derived copy too).
       PRESERVES `op.book_content_chunks` — the shared, non-personal corpus.
       Idempotent (`delete_all` over `user_id`); audit-logged on completion.
 
@@ -21,11 +24,13 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorker do
   require Logger
 
   alias Core.Repo
+  alias Stacks.Storage
 
   alias Stacks.WritingAssistant.{
     CorpusAnnotation,
     Embedding,
     ImportedWork,
+    LoraAdapter,
     Session,
     TurnLog,
     UserBookContentAccess
@@ -47,12 +52,49 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorker do
 
     {turns, _} = Repo.delete_all(from t in TurnLog, where: t.user_id == ^user_id)
 
+    # The trained LoRA adapter memorises the corpus (a canary repeats verbatim),
+    # so a revocation that purges the corpus must also remove the derived copy —
+    # both its object-storage weights (best-effort first, while the ref is still
+    # on the row) and the row itself. The user row stays, so there is no cascade.
+    adapter_refs =
+      Repo.all(
+        from a in LoraAdapter,
+          where: a.user_id == ^user_id and not is_nil(a.storage_ref),
+          select: a.storage_ref
+      )
+
+    adapter_artifacts = purge_adapter_artifacts(adapter_refs, user_id)
+    {adapters, _} = Repo.delete_all(from a in LoraAdapter, where: a.user_id == ^user_id)
+
     Logger.info(
       "WritingAssistantDataPurgeWorker: purged user #{user_id} — " <>
         "annotations=#{annotations} imported_works=#{works} sessions=#{sessions} " <>
-        "embeddings=#{embeddings} content_access=#{access} turns=#{turns}"
+        "embeddings=#{embeddings} content_access=#{access} turns=#{turns} " <>
+        "adapters=#{adapters} adapter_artifacts=#{adapter_artifacts}"
     )
 
     :ok
+  end
+
+  # Best-effort removal of the trained-adapter weights from object storage,
+  # mirroring the account-deletion path; a survivor is logged and becomes
+  # unattributable once the row is gone, so it is counted, never raised.
+  defp purge_adapter_artifacts(refs, user_id) do
+    {deleted, failed} =
+      Enum.reduce(refs, {0, []}, fn ref, {ok, bad} ->
+        case Storage.delete_object(ref) do
+          :ok -> {ok + 1, bad}
+          {:error, _reason} -> {ok, [ref | bad]}
+        end
+      end)
+
+    if failed != [] do
+      Logger.error(
+        "WritingAssistantDataPurgeWorker: #{length(failed)} LoRA adapter artifact(s) " <>
+          "survived consent-revocation purge for #{user_id} — refs: #{inspect(failed)}"
+      )
+    end
+
+    deleted
   end
 end

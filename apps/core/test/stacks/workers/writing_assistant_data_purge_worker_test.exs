@@ -21,6 +21,7 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
     CorpusAnnotation,
     Embedding,
     ImportedWork,
+    LoraAdapter,
     RetrievalLog,
     Session,
     TurnFeedback,
@@ -75,6 +76,14 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
           grounded: true,
           span_count: 2
         }),
+      adapter:
+        Repo.insert!(%LoraAdapter{
+          user_id: user.id,
+          base_model: "qwen3-4b",
+          storage_ref: "adapters/#{user.id}/v1.safetensors",
+          adapter_version: 1,
+          status: "ready"
+        }),
       chunk:
         Repo.insert!(%BookContentChunk{
           book_id: book.id,
@@ -100,6 +109,7 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
     refute Repo.get(Embedding, g.embedding.id)
     refute Repo.get(UserBookContentAccess, g.access.id)
     refute Repo.get(TurnLog, g.turn.id)
+    refute Repo.get(LoraAdapter, g.adapter.id)
 
     assert Repo.get(BookContentChunk, g.chunk.id)
     assert Repo.get(User, user.id)
@@ -138,6 +148,7 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorkerTest do
     assert Repo.get(RetrievalLog, b.retrieval.id)
     assert Repo.get(Embedding, b.embedding.id)
     assert Repo.get(UserBookContentAccess, b.access.id)
+    assert Repo.get(LoraAdapter, b.adapter.id)
     assert Repo.get(TurnLog, b.turn.id)
   end
 end

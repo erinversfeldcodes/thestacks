@@ -21,7 +21,10 @@ defmodule Stacks.WritingAssistant.LoraAdapter do
       the `op.lora_adapters.user_id` FK is ON DELETE CASCADE (reached by
       `Stacks.GDPR.Deletion`), and `delete_user_data/1` additionally deletes the
       `storage_ref` artifact from object storage BEFORE the cascade removes the
-      row. Export (`Stacks.GDPR.Export`) carries METADATA ONLY — base_model,
+      row. A `writing_assistant` consent revocation likewise purges the adapter:
+      `Stacks.Workers.WritingAssistantDataPurgeWorker` removes the weights
+      (best-effort) then the row, since the adapter is a derived copy of the
+      revoked corpus. Export (`Stacks.GDPR.Export`) carries METADATA ONLY — base_model,
       adapter_version, status, created_at — never the weights. The row/ref never
       reaches event_log, audit, or the warehouse.
   """
