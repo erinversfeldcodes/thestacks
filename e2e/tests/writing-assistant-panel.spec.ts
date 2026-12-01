@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 import { mintSession, injectSession, apiCallFromPage } from "./helpers";
 
 /**
@@ -17,6 +17,11 @@ test("the writing-assistant panel drives a turn in the blog editor", async ({
   page,
   request,
 }) => {
+  // gpt-oss-120b on Together serverless cold-starts on its first call, and the
+  // gated answer cannot stream before it exists, so the first model turn can run
+  // well past the default. Give the whole test room for one cold generation.
+  test.setTimeout(180000);
+
   const session = await mintSession(request);
   await injectSession(page, session);
 
@@ -28,6 +33,17 @@ test("the writing-assistant panel drives a turn in the blog editor", async ({
   expect(consent.status, "grant writing_assistant consent").toBe(200);
 
   await page.goto("/blog/new");
+
+  // A minted user has no placements, so the onboarding overlay opens over the
+  // editor; its backdrop intercepts clicks, so skip it before touching the form.
+  const overlay = page.getByTestId("onboarding-overlay");
+  // The overlay opens asynchronously after the onboarding-status fetch, so wait
+  // for it before deciding to skip rather than checking the instant after goto.
+  await overlay.waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
+  if (await overlay.isVisible().catch(() => false)) {
+    await overlay.getByTestId("onboarding-skip-btn").click();
+    await expect(overlay).toHaveCount(0);
+  }
 
   // New mode: the panel asks for a draft first.
   await expect(page.getByText("Save a draft first")).toBeVisible({
@@ -68,7 +84,7 @@ test("the writing-assistant panel drives a turn in the blog editor", async ({
   await expect(
     page.locator(".writing-assistant__response"),
     "the panel renders a second, live assistant turn",
-  ).toHaveCount(2, { timeout: 45000 });
+  ).toHaveCount(2, { timeout: 150000 });
 
   await expect(page.locator(".error")).toHaveCount(0);
 });
