@@ -39,11 +39,16 @@ defmodule Stacks.WritingAssistant.Embedder do
   @spec embed_source(String.t(), Ecto.UUID.t(), Ecto.UUID.t()) ::
           {:ok, non_neg_integer()} | {:error, term()}
   def embed_source(source_type, source_id, user_id) do
-    Scope.with_user(user_id, fn ->
-      with {:ok, source} <- load_source(source_type, source_id, user_id) do
-        embed_and_write(source_type, source_id, user_id, source)
-      end
-    end)
+    # The embed is a network call; running it inside a DB transaction pins the
+    # pooled connection for its whole duration and trips the 15s checkout on any
+    # non-trivial source. So: load (scoped) -> embed (unscoped) -> write (scoped).
+    with {:ok, source} <-
+           Scope.with_user(user_id, fn -> load_source(source_type, source_id, user_id) end),
+         {:ok, embedded} <- embed(source.text) do
+      Scope.with_user(user_id, fn ->
+        write_embeddings(source_type, source_id, user_id, source, embedded)
+      end)
+    end
   end
 
   @doc """
@@ -93,13 +98,15 @@ defmodule Stacks.WritingAssistant.Embedder do
   end
 
   @doc """
-      Chunk `source.text`, embed the chunks on the CPU `/embed` front door, and
-      write the encrypted rows for one source, replacing any it had before.
-      Shared by `embed_source/3` (shelf/post) and the imported-writing ingestion.
-      The caller must already have established the user scope
-      (`Stacks.Scope.with_user/2`).
+      Chunk `text` and embed the chunks on the CPU `/embed` front door. This is a
+      NETWORK call that touches NO database, so it must run OUTSIDE any
+      `Scope.with_user/2` transaction — holding a pooled connection across it is
+      the connection-pinning defect this split exists to prevent. Pair with
+      `write_embeddings/5` to persist the result for one source.
   """
-  def embed_and_write(source_type, source_id, user_id, %{text: text} = source) do
+  @spec embed(String.t()) ::
+          {:ok, %{chunks: list(), vectors: list(), model: String.t()}} | {:error, term()}
+  def embed(text) do
     chunks = chunk(text)
 
     case AIClient.call_vision("embed", %{texts: Enum.map(chunks, &elem(&1, 0)), model: @model}) do
@@ -112,7 +119,7 @@ defmodule Stacks.WritingAssistant.Embedder do
             {:error, {:vector_count_mismatch, length(vectors), length(chunks)}}
 
           true ->
-            write_rows(source_type, source_id, user_id, source, chunks, vectors, model)
+            {:ok, %{chunks: chunks, vectors: vectors, model: model}}
         end
 
       {:ok, other} ->
@@ -123,7 +130,16 @@ defmodule Stacks.WritingAssistant.Embedder do
     end
   end
 
-  defp write_rows(source_type, source_id, user_id, source, chunks, vectors, model) do
+  @doc """
+      Persist pre-computed embeddings for one source, replacing any it had before.
+      DB only — the caller must already be inside `Scope.with_user/2`, and the
+      embedding must already be computed by `embed/1` (never embed in here).
+  """
+  def write_embeddings(source_type, source_id, user_id, source, %{
+        chunks: chunks,
+        vectors: vectors,
+        model: model
+      }) do
     result =
       Repo.transaction(fn ->
         Repo.delete_all(

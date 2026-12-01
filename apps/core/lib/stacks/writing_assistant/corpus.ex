@@ -42,21 +42,35 @@ defmodule Stacks.WritingAssistant.Corpus do
   @spec import_document(Ecto.UUID.t(), String.t(), binary(), String.t()) ::
           {:ok, %{work: ImportedWork.t(), chunks: non_neg_integer()}} | {:error, term()}
   def import_document(user_id, title, content, format) when format in @supported_formats do
+    # Extraction and embedding are NETWORK calls; they run OUTSIDE the user scope
+    # so no DB connection is pinned for their (tens-of-seconds) duration — the
+    # connection-pinning timeout that otherwise 500s any non-trivial import. Only
+    # the fast row writes run inside `Scope.with_user/2` (see `persist_work/6`).
+    with {:ok, %{"text" => text, "char_count" => char_count}} <-
+           AIClient.call_vision("extract_document", %{
+             content: Base.encode64(content),
+             format: format
+           }),
+         :ok <- ensure_extracted(char_count),
+         {:ok, embedded} <- Embedder.embed(text) do
+      persist_work(user_id, title, format, content, char_count, embedded)
+    end
+  end
+
+  # The fast DB writes for one import: create the work row and persist its
+  # pre-computed embeddings, under the user scope. The embed is already done in
+  # import_document/4, so no DB connection is ever held across it.
+  defp persist_work(user_id, title, format, content, char_count, embedded) do
     Scope.with_user(user_id, fn ->
-      with {:ok, %{"text" => text, "char_count" => char_count}} <-
-             AIClient.call_vision("extract_document", %{
-               content: Base.encode64(content),
-               format: format
-             }),
-           :ok <- ensure_extracted(char_count),
-           {:ok, work} <- create_work(user_id, title, format, content),
+      with {:ok, work} <- create_work(user_id, title, format, content),
            {:ok, chunks} <-
-             Embedder.embed_and_write("imported_work", work.id, user_id, %{
-               text: text,
-               title: title,
-               shelf: nil,
-               date: work.imported_at
-             }) do
+             Embedder.write_embeddings(
+               "imported_work",
+               work.id,
+               user_id,
+               %{title: title, shelf: nil, date: work.imported_at},
+               embedded
+             ) do
         Logger.info(
           "WritingAssistant.Corpus: imported #{format} for user #{user_id} — " <>
             "#{char_count} chars, #{chunks} chunk(s)"
