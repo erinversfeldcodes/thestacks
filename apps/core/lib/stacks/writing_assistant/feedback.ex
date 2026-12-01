@@ -19,6 +19,7 @@ defmodule Stacks.WritingAssistant.Feedback do
   """
 
   import Ecto.Changeset
+  import Ecto.Query
 
   alias Core.Repo
   alias Stacks.WritingAssistant.{Session, TurnFeedback}
@@ -57,6 +58,15 @@ defmodule Stacks.WritingAssistant.Feedback do
   end
 
   defp active_session(user_id) do
-    Repo.get_by(Session, user_id: user_id, status: "active")
+    # Tolerate a duplicate active session: the "one active session per author"
+    # invariant is not yet DB-enforced, so a concurrent get-or-create (two tabs,
+    # a double-submit) can leave two rows, and `get_by/2` would then raise
+    # `Ecto.MultipleResultsError`. Take the most recently started one.
+    Repo.one(
+      from s in Session,
+        where: s.user_id == ^user_id and s.status == "active",
+        order_by: [desc: s.started_at],
+        limit: 1
+    )
   end
 end
