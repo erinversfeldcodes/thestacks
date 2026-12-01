@@ -852,8 +852,9 @@ defmodule Stacks.CostsTest do
     # `.costs__category-total`. A test shaped around the fix cannot find what
     # the fix missed.
     test "an absent line is excluded from its category total" do
-      {:ok, period_start} = DateTime.new(~D[2026-11-01], ~T[00:00:00.000000])
-      {:ok, period_end} = DateTime.new(~D[2026-11-30], ~T[23:59:59.999999])
+      now = DateTime.utc_now()
+      period_start = %{now | day: 1, hour: 0, minute: 0, second: 0, microsecond: {0, 6}}
+      period_end = %{now | day: 28, hour: 23, minute: 59, second: 59, microsecond: {999_999, 6}}
 
       measured = %{
         category: "compute",
@@ -907,8 +908,9 @@ defmodule Stacks.CostsTest do
     # distinguish two behaviours proves nothing unless something reads the
     # number it distinguishes.
     test "the top-level total excludes absent lines" do
-      {:ok, period_start} = DateTime.new(~D[2026-11-01], ~T[00:00:00.000000])
-      {:ok, period_end} = DateTime.new(~D[2026-11-30], ~T[23:59:59.999999])
+      now = DateTime.utc_now()
+      period_start = %{now | day: 1, hour: 0, minute: 0, second: 0, microsecond: {0, 6}}
+      period_end = %{now | day: 28, hour: 23, minute: 59, second: 59, microsecond: {999_999, 6}}
 
       measured = %{
         category: "compute",
@@ -944,8 +946,9 @@ defmodule Stacks.CostsTest do
     # a header that always said "+ N unmeasured" would satisfy the case above
     # and cry wolf on every complete category.
     test "a category with every figure present reports none unmeasured" do
-      {:ok, period_start} = DateTime.new(~D[2026-11-01], ~T[00:00:00.000000])
-      {:ok, period_end} = DateTime.new(~D[2026-11-30], ~T[23:59:59.999999])
+      now = DateTime.utc_now()
+      period_start = %{now | day: 1, hour: 0, minute: 0, second: 0, microsecond: {0, 6}}
+      period_end = %{now | day: 28, hour: 23, minute: 59, second: 59, microsecond: {999_999, 6}}
 
       {:ok, _} =
         Costs.upsert_cost(%{
