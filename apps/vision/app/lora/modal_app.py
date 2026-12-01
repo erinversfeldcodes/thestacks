@@ -34,6 +34,7 @@ from app.lora.privacy_eval import (
     mia_auc,
     ship_decision,
 )
+from app.lora.promote import apply_ship_marker
 
 BASE_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 ADAPTER_ROOT = "/adapters"
@@ -177,6 +178,17 @@ def evaluate(
     }
 
 
+@app.function(image=image, volumes={ADAPTER_ROOT: adapters}, timeout=60 * 5)
+def promote(user_id: str, ship: bool) -> bool:
+    """Enforce the ship verdict at serving: write the SHIPPED marker beside the
+    user's adapter iff the gate cleared it, else remove any stale one. The marker
+    is the ONLY thing that lets the dialogue server load the adapter, so this is
+    where `ship_decision` grows teeth."""
+    shipped = apply_ship_marker(f"{ADAPTER_ROOT}/{user_id}", ship)
+    adapters.commit()
+    return shipped
+
+
 def _read_docs(docs_dir: str) -> list[str]:
     root = Path(docs_dir)
     texts: list[str] = []
@@ -223,10 +235,17 @@ def main(docs_dir: str, user_id: str, holdout: int = 2) -> None:
     )
 
     print(json.dumps(result, indent=2))
+
+    # A verdict only has teeth once it reaches serving: promote writes (or
+    # removes) the SHIPPED marker the dialogue server gates on.
+    shipped = promote.remote(user_id, bool(result["ship"]))
     if result["ship"]:
-        print("\nSHIP: the adapter cleared the privacy gate. (RAG-only remains available.)")
+        note = "SHIPPED marker written" if shipped else "WARNING: marker missing after write"
+        print(f"\nSHIP: the adapter cleared the privacy gate ({note}); the dialogue server")
+        print("will load it. RAG-only remains available as the fallback.")
     else:
-        print("\nDO NOT SHIP -- RAG-only stays the default. Reasons:")
+        print("\nDO NOT SHIP -- any stale SHIPPED marker was removed; RAG-only stays the")
+        print("default. Reasons:")
         reasons = result["reasons"]
         assert isinstance(reasons, list)
         for reason in reasons:

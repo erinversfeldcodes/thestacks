@@ -25,6 +25,11 @@ your writing (.txt/.md)
    │                                                    of a training document?
    │                                     • MIA      — can members be told from held-out?
    ▼  privacy_eval.ship_decision()     SHIP only if every veto is clear
+   │
+   ▼  promote()                        writes the SHIPPED marker iff cleared
+                                       (removes it otherwise); the dialogue
+                                       server loads the adapter ONLY when that
+                                       marker is present — the gate's teeth
 ```
 
 The three pieces split by testability:
@@ -33,7 +38,8 @@ The three pieces split by testability:
 |------|------|--------|
 | `prepare_corpus.py` | dedup + packing + canary planting | ✅ unit (`tests/test_lora_prepare_corpus.py`) |
 | `privacy_eval.py` | the ship-gate metrics + `ship_decision` | ✅ unit (`tests/test_lora_privacy_eval.py`) |
-| `modal_app.py` | the Modal GPU train + eval harness | ▶ you run it on Modal |
+| `promote.py` | writes/removes the SHIPPED marker from the verdict | ✅ unit (`tests/test_lora_promote.py`) |
+| `modal_app.py` | the Modal GPU train + eval + promote harness | ▶ you run it on Modal |
 
 ## Run it
 
@@ -51,10 +57,11 @@ rest, then runs the ship-gate and prints a verdict:
 { "ship": false, "reasons": ["canary leak rate 0.125 exceeds 0.0"], ... }
 ```
 
-- `ship: true` → the adapter cleared the gate and may be used. RAG-only stays
-  available as the fallback.
-- `ship: false` → **do not use the adapter.** The reasons name which veto fired.
-  RAG-only remains the default — nothing downstream changes.
+- `ship: true` → the gate cleared it; the run writes the `SHIPPED` marker beside
+  the adapter and the dialogue server will load it. RAG-only stays available as
+  the fallback.
+- `ship: false` → the run removes any `SHIPPED` marker, so the adapter is **not
+  served**; the reasons name which veto fired. RAG-only remains the default.
 
 Richer formats (PDF/ePub/DOCX) go through the vision document extractor first, or
 export them to text; the pipeline takes text in.
