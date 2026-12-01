@@ -9,6 +9,7 @@ defmodule Core.Repo.Migrations.ValidateTransactionsListingIdFk do
   use Ecto.Migration
 
   @disable_ddl_transaction true
+  @disable_migration_lock true
 
   def up do
     execute("SET lock_timeout = '5s'")
