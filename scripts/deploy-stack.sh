@@ -171,6 +171,9 @@ SANITISED="${PREVIEW_COMPONENT}"
 if [[ "$PROD_MODE" -eq 1 ]]; then
     CORE_APP="${CORE_APP:-thestacks-core}"
     MODAL_APP="${MODAL_APP:-thestacks-vision}"
+    DIALOGUE_APP="${DIALOGUE_APP:-stacks-dialogue}"
+    # The dialogue base model is HF-gated; the prod deploy bakes it with the prod token.
+    HF_TOKEN_FOR_MODAL="${HUGGING_FACE_PROD:-}"
     PHX_HOST_VALUE="${PROD_PHX_HOST:-readinginthestacks.com}"
     NEON_STAGING_API_KEY=""
     STACKS_E2E_TEST_HELPERS=""
@@ -213,6 +216,12 @@ else
     fi
     CORE_APP="${PREVIEW_CORE_APP}"
     MODAL_APP="${PREVIEW_MODAL_APP}"
+    # Per-preview dialogue app, so a preview deploy gets its own scale-to-zero
+    # dialogue model rather than overwriting the shared production one — the same
+    # isolation `PREVIEW_MODAL_APP` gives the vision app.
+    DIALOGUE_APP="stacks-dialogue-${PREVIEW_COMPONENT}"
+    # The dialogue base model is HF-gated; a preview bakes it with the preview token.
+    HF_TOKEN_FOR_MODAL="${HUGGING_FACE_PREVIEW:-}"
     STACKS_E2E_TEST_HELPERS="1"
     AGE_GATING_ENABLED="true"
     INVITE_ONLY_REGISTRATION="true"
@@ -296,6 +305,7 @@ else
     fi
 fi
 VISION_SERVICE_URL=""
+DIALOGUE_SERVICE_URL=""
 NEON_BRANCH_NAME=""
 
 echo "    Core app:    ${CORE_APP}"
@@ -634,6 +644,63 @@ print(urls[0] if urls else '')
     echo "    Vision URL: ${VISION_SERVICE_URL}"
     echo "PASS deploy: vision service deployed to Modal"
 
+    # The dialogue model (writing-assistant replies) is a second Modal app in the
+    # same vision tree. It deploys alongside vision and under the same guard: if
+    # the vision block is skipped, this never runs and DIALOGUE_SERVICE_URL stays
+    # empty, so the core is never told to route to a dialogue service that is not
+    # there. The DIALOGUE_APP_NAME env isolates a preview's app from production's,
+    # the same way MODAL_APP_NAME isolates vision.
+    echo ""
+    if [[ -z "${HF_TOKEN_FOR_MODAL:-}" ]]; then
+        echo "FAIL deploy: no Hugging Face token (HUGGING_FACE_PREVIEW/PROD) in the environment — the gated dialogue base model cannot be baked" >&2
+        exit 1
+    fi
+    echo "==> Deploying dialogue service to Modal (app: ${DIALOGUE_APP})..."
+    _modal_deploy_dialogue_once() {
+        DIALOGUE_APP_NAME="${DIALOGUE_APP}" \
+        HF_TOKEN="${HF_TOKEN_FOR_MODAL}" \
+        MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}" \
+            "$MODAL_PYTHON" -m modal deploy "${REPO_ROOT}/apps/vision/app/dialogue/serve.py" 2>&1
+    }
+    if ! dialogue_deploy_output="$(_modal_deploy_dialogue_once)"; then
+        echo "    retry: Modal dialogue deploy failed once; retrying in 5s..."
+        sleep 5
+        if ! dialogue_deploy_output="$(_modal_deploy_dialogue_once)"; then
+            echo "$dialogue_deploy_output"
+            echo "FAIL deploy: Modal dialogue deploy failed twice; aborting before core" >&2
+            exit 1
+        fi
+    fi
+    echo "$dialogue_deploy_output"
+
+    DIALOGUE_SERVICE_URL="$(MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}" \
+        "$MODAL_PYTHON" -c "
+import modal
+f = modal.Function.from_name('${DIALOGUE_APP}', 'dialogue_api')
+print(f.web_url)
+" 2>/dev/null || true)"
+
+    # Same fallback as vision: modal 1.6.x renamed `web_url`, so the SDK lookup
+    # can come back empty — recover the URL from the deploy output's own banner.
+    if [[ -z "$DIALOGUE_SERVICE_URL" || "$DIALOGUE_SERVICE_URL" != http* ]]; then
+        DIALOGUE_SERVICE_URL="$(python3 -c "
+import re, sys
+text = sys.stdin.read().replace('\n', '')
+cleaned = re.sub(r'[│├└─🔨\s]+', '', text)
+urls = re.findall(r'https://[^\s(]+\.modal\.run', cleaned)
+print(urls[0] if urls else '')
+" <<< "$dialogue_deploy_output" || true)"
+        if [[ -n "$DIALOGUE_SERVICE_URL" ]]; then
+            echo "    (URL from deploy output — SDK lookup was unavailable)"
+        fi
+    fi
+    if [[ -z "$DIALOGUE_SERVICE_URL" ]]; then
+        echo "FAIL deploy: could not retrieve Modal dialogue service URL via SDK" >&2
+        exit 1
+    fi
+    echo "    Dialogue URL: ${DIALOGUE_SERVICE_URL}"
+    echo "PASS deploy: dialogue service deployed to Modal"
+
     # Score the model that was just deployed, before anything else rolls forward.
     #
     # This is the only moment a vision regression can be caught cheaply: the new
@@ -699,7 +766,7 @@ print(urls[0] if urls else '')
     fi
     echo "PASS deploy: vision model scored, no regression"
 elif vision_skipped; then
-    echo "SKIP: SKIP_VISION set — skipping Modal vision deploy (no Modal spend). VISION_SERVICE_URL left empty."
+    echo "SKIP: SKIP_VISION set — skipping Modal vision and dialogue deploys (no Modal spend). VISION_SERVICE_URL and DIALOGUE_SERVICE_URL left empty."
 else
     echo "WARN: MODAL_TOKEN_ID/MODAL_TOKEN_SECRET not set — skipping Modal vision deploy."
 fi
@@ -1023,6 +1090,7 @@ fly secrets set \
     VISION_HMAC_SECRET="${VISION_HMAC_SECRET:-}" \
     CLOAK_KEY="${CLOAK_KEY:-}" \
     VISION_SERVICE_URL="${VISION_SERVICE_URL}" \
+    ${DIALOGUE_SERVICE_URL:+DIALOGUE_SERVICE_URL="${DIALOGUE_SERVICE_URL}" DIALOGUE_PROVIDER="modal"} \
     PHX_HOST="${PHX_HOST_VALUE:-${CORE_APP}.fly.dev}" \
     ${RATE_LIMIT_AUTH:+RATE_LIMIT_AUTH="${RATE_LIMIT_AUTH}"} \
     ${EFFECTIVE_DATABASE_URL:+DATABASE_URL="${EFFECTIVE_DATABASE_URL}"} \

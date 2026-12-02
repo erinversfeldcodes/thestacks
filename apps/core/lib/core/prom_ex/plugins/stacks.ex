@@ -36,6 +36,23 @@ defmodule Core.PromEx.Plugins.Stacks do
   # the 5s tail bucket exists to make a regression visible, not acceptable.
   @ack_duration_buckets [10, 25, 50, 100, 250, 500, 1_000, 2_000, 5_000]
 
+  # A writing-assistant dialogue turn is an LLM generation (retrieval + a
+  # Modal-served completion + the output gate), so its budget is seconds, not
+  # milliseconds — the buckets span a fast warm answer through a cold-start tail.
+  @dialogue_duration_buckets [
+    100,
+    250,
+    500,
+    1_000,
+    2_000,
+    5_000,
+    10_000,
+    20_000,
+    30_000,
+    60_000,
+    120_000
+  ]
+
   @vision_duration_buckets [
     100,
     250,
@@ -274,6 +291,50 @@ defmodule Core.PromEx.Plugins.Stacks do
           description:
             "Writing-assistant retrievals over the author's own corpus, by whether anything was found (grounded true/false). One per turn's retrieval. grounded=false is the drift signal — the assistant answering without the author's own writing behind it; a rising share means an empty/mis-embedded corpus or an embed outage, not a healthy turn.",
           tags: [:grounded]
+        ),
+        # ⛔ THE DIALOGUE TURN COUNTER AND ITS LATENCY SHARE ONE EVENT. One per
+        # `respond/3` call (chat or nudge), tagged `outcome` — a two-valued
+        # literal computed in code (`success` for any served turn, answer or
+        # refusal; `error` for a precondition/budget/model failure). ⚠️ No
+        # prompt, response or corpus text reaches a label (§4b): the prompt
+        # carries the author's private corpus chunks and the response paraphrases
+        # them, and a count of how a turn resolved says nothing about what it
+        # said. A rising `error` share is the signal the dialogue model path is
+        # unhealthy — Modal unreachable, over budget, or a precondition missing.
+        counter(
+          [:stacks, :writing_assistant, :dialogue_turn, :count, :total],
+          event_name: [:stacks, :writing_assistant, :dialogue_turn],
+          description:
+            "Writing-assistant dialogue turns (chat + nudges), by outcome (success/error). One per turn. success = a served answer or served refusal; error = a precondition, budget or model failure. A rising error share is the dialogue-model-path health signal; no prompt, response or corpus text is ever a label.",
+          tags: [:outcome]
+        ),
+        distribution(
+          [:stacks, :writing_assistant, :dialogue_turn, :duration, :milliseconds],
+          event_name: [:stacks, :writing_assistant, :dialogue_turn],
+          measurement: :duration,
+          # The measurement is ALREADY milliseconds (respond/3 times the turn with
+          # System.monotonic_time(:millisecond)), so this is a plain display unit,
+          # NOT the {:native, :millisecond} conversion the native-clock
+          # distributions use — converting here would divide a ms value as if it
+          # were native time and collapse every turn into the first bucket.
+          unit: :millisecond,
+          description:
+            "Writing-assistant dialogue turn wall-time (ms), by outcome — the end-to-end time from request to the gated response, so p95 watches the Modal-served dialogue model's responsiveness. Carries no prompt, response or corpus text.",
+          tags: [:outcome],
+          reporter_options: [buckets: @dialogue_duration_buckets]
+        ),
+        # ⛔ A READER'S UP/DOWN RATING OF A TURN, emitted only when a rating is
+        # recorded. The one label is `rating` (up/down), guaranteed bounded by
+        # the inclusion validation on the changeset — caller input cannot widen
+        # it. ⚠️ The optional free-text comment is the author's own words and is
+        # NEVER a label; this counts that a rating happened, not what was said.
+        # The down share is the anti-sycophancy / answer-quality signal.
+        counter(
+          [:stacks, :writing_assistant, :feedback, :count, :total],
+          event_name: [:stacks, :writing_assistant, :feedback],
+          description:
+            "Writing-assistant per-turn feedback, by rating (up/down). One per recorded rating. A rising down share is the answer-quality signal; the author's free-text comment never reaches a label.",
+          tags: [:rating]
         ),
         counter(
           [:stacks, :discovery, :brave_search, :count, :total],

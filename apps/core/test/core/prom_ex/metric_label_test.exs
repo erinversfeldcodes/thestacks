@@ -152,6 +152,12 @@ defmodule Core.PromEx.MetricLabelTest do
         ~s|existed sends no `sidecar_cold`, and reading that absence as "warm" would silently | <>
         ~s|under-count exactly the cold starts the redesign is measuring|,
     status: "HTTP status code — bounded by the protocol",
+    rating:
+      ~s|a reader's up/down rating of a writing-assistant turn — exactly "up" or "down", | <>
+        ~s|enforced by `validate_inclusion(:rating, ~w(up down))` on the changeset before the | <>
+        ~s|insert that emits it, so caller input cannot widen the set. The author's optional | <>
+        ~s|free-text comment is NEVER a label; this counts that a rating happened, not what | <>
+        ~s|was said|,
     template: "email template name, one per declared template",
     # ⛔ TWO PRODUCERS, ONE LABEL NAME, AND ADDING THE SECOND SILENTLY ERASED
     # THE FIRST. This registry is keyed by label NAME, so declaring a `tier:`

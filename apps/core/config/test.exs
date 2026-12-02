@@ -97,6 +97,7 @@ config :core, :scraper_hmac_secret, "test-scraper-hmac-secret"
 config :core, :brave_client, Stacks.Discovery.MockBraveClient
 config :core, :searxng_client, Stacks.Discovery.MockSearxngClient
 config :core, :together_client, Stacks.AI.MockTogetherClient
+config :core, :dialogue_client, Stacks.AI.MockDialogueClient
 config :core, :rss_fetcher, Stacks.Enrichment.MockRssFetcher
 config :core, :circuit_breaker_probe_http_client, Stacks.Testing.DisabledProbeHttpClient
 config :core, :log_shipper_probe_http_client, Stacks.Testing.DisabledProbeHttpClient

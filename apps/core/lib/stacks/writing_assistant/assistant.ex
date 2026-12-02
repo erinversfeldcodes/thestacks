@@ -11,8 +11,9 @@ defmodule Stacks.WritingAssistant.Assistant do
            redirect; the model is never called for it.
         3. RETRIEVAL — the prompt is embedded and the user's own corpus is
            searched, user-scoped and do-not-retrieve-filtered.
-        4. GENERATION (budget-gated) — the dialogue model is asked, through
-           `TogetherClient`, which refuses over budget.
+        4. GENERATION (budget-gated) — the dialogue model is asked, through the
+           config-selected dialogue client (`dialogue_client/0`), which refuses
+           over budget.
         5. OUTPUT GATE — the response is checked for verbatim reproduction
            of the retrieved spans (abstain if so) and for faithfulness to them.
 
@@ -84,7 +85,9 @@ defmodule Stacks.WritingAssistant.Assistant do
   def respond(user_id, prompt, opts \\ []) when is_binary(prompt) do
     started_at = System.monotonic_time(:millisecond)
     result = run(user_id, prompt, opts)
-    log_turn(user_id, prompt, result, System.monotonic_time(:millisecond) - started_at)
+    latency_ms = System.monotonic_time(:millisecond) - started_at
+    log_turn(user_id, prompt, result, latency_ms)
+    emit_turn_metric(result, latency_ms)
     result
   end
 
@@ -145,6 +148,24 @@ defmodule Stacks.WritingAssistant.Assistant do
 
   defp classify({:error, _reason}), do: {"llm_error", nil, 0}
 
+  # ⛔ A BOUNDED, TEXT-FREE SIGNAL FOR THE DIALOGUE TURN. The only label is
+  # `outcome`, a two-valued literal (`success` for any `{:ok, _}` turn — a
+  # served answer or a served refusal — and `error` for a `{:error, _}`, which
+  # is a precondition/budget/model failure). The measurement is the turn's
+  # wall-clock latency. §4b keeps the prompt, the response and the retrieved
+  # corpus out of logs, traces and the warehouse, so NONE of them reaches a
+  # label here — a count of how a turn resolved says nothing about what it said.
+  defp emit_turn_metric(result, latency_ms) do
+    :telemetry.execute(
+      [:stacks, :writing_assistant, :dialogue_turn],
+      %{duration: latency_ms},
+      %{outcome: dialogue_outcome(result)}
+    )
+  end
+
+  defp dialogue_outcome({:ok, _result}), do: "success"
+  defp dialogue_outcome({:error, _reason}), do: "error"
+
   defp generate(user_id, prompt, opts) do
     results = retrieve(user_id, prompt, opts)
 
@@ -156,11 +177,21 @@ defmodule Stacks.WritingAssistant.Assistant do
 
     spans = Enum.map(results, & &1.chunk_text)
 
-    case TogetherClient.complete(assemble(prompt, spans), model: dialogue_model()) do
+    case dialogue_client().complete(assemble(prompt, spans),
+           model: dialogue_model(),
+           user_id: user_id
+         ) do
       {:ok, response} -> gate(response, spans)
       {:error, reason} -> {:error, reason}
     end
   end
+
+  # The dialogue seam is config-selected: the default is `TogetherClient`, and a
+  # deploy that sets `:dialogue_client` (via `DIALOGUE_PROVIDER=modal`) routes
+  # the chat and nudges to the Modal-served local model instead. Together stays
+  # the default so its OTHER callers — the post-book association worker, the
+  # source-scoring job — are untouched.
+  defp dialogue_client, do: Application.get_env(:core, :dialogue_client, TogetherClient)
 
   defp retrieve(user_id, prompt, opts) do
     case embed_query(prompt) do

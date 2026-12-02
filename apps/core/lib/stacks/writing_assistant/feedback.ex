@@ -54,8 +54,26 @@ defmodule Stacks.WritingAssistant.Feedback do
         |> validate_number(:turn_index, greater_than_or_equal_to: 0)
         |> foreign_key_constraint(:session_id)
         |> Repo.insert()
+        |> emit_feedback_metric()
     end
   end
+
+  # ⛔ A BOUNDED, TEXT-FREE SIGNAL, emitted only when a rating is actually
+  # recorded. The one label is `rating`, which the inclusion validation above
+  # guarantees is `up` or `down`, so caller input can never widen the series.
+  # The optional free-text `comment` is the author's own words and NEVER reaches
+  # a label — this counts that a rating happened, not what was said.
+  defp emit_feedback_metric({:ok, feedback} = ok) do
+    :telemetry.execute(
+      [:stacks, :writing_assistant, :feedback],
+      %{count: 1},
+      %{rating: feedback.rating}
+    )
+
+    ok
+  end
+
+  defp emit_feedback_metric(other), do: other
 
   defp active_session(user_id) do
     # Tolerate a duplicate active session: the "one active session per author"

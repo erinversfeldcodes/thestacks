@@ -177,6 +177,11 @@ config :core, :scraper_service_url, "http://localhost:8080"
 config :core, :scraper_hmac_secret, "dev-only-scraper-hmac-secret-change-in-production"
 config :core, :brave_client, Stacks.Discovery.BraveClient
 config :core, :together_client, Stacks.AI.TogetherClient
+# The writing-assistant DIALOGUE seam: the default is Together (so its other
+# callers are untouched); `runtime.exs` repoints it to the Modal-served local
+# model when DIALOGUE_PROVIDER=modal. The URL default mirrors the vision one.
+config :core, :dialogue_client, Stacks.AI.TogetherClient
+config :core, :dialogue_service_url, "http://localhost:8000"
 config :core, :searxng_client, Stacks.Discovery.SearxngClient
 config :core, :searxng_url, "http://localhost:8888"
 config :core, :dbt_runner, Stacks.Workers.DbtRunner

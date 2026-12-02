@@ -211,7 +211,18 @@ defmodule Core.PromEx.MetricAudience do
     # and no corpus text, query, session or user reaches a label. It is the
     # grounded-rate signal, which is operational health rather than anything
     # sensitive.
-    "stacks_writing_assistant_retrieval_count_total" => :public
+    "stacks_writing_assistant_retrieval_count_total" => :public,
+    # Dialogue turn count + latency. :public like the retrieval counter beside
+    # them: the only label is `outcome` (a two-valued literal), and no prompt,
+    # response or corpus text reaches a label. The turn-health and
+    # responsiveness signals are operational, not sensitive.
+    "stacks_writing_assistant_dialogue_turn_count_total" => :public,
+    "stacks_writing_assistant_dialogue_turn_duration_milliseconds" => :public,
+    # Per-turn up/down feedback. :public on the same basis: the only label is
+    # `rating` (up/down), bounded by changeset validation, and the author's
+    # free-text comment is never a label. The down share is an aggregate
+    # answer-quality signal naming no reader.
+    "stacks_writing_assistant_feedback_count_total" => :public
   }
 
   @type audience :: :public | :own | :break_glass

@@ -1703,6 +1703,153 @@
           "legendFormat": "{{grounded}}"
         }
       ]
+    },
+    {
+      "id": 37,
+      "type": "timeseries",
+      "title": "Writing-assistant dialogue turns",
+      "description": "WHAT: rate of writing-assistant dialogue turns (chat + nudges), split by outcome (success/error). HOW: rate over stacks_writing_assistant_dialogue_turn_count_total, one event per respond/3 call; the value is turns-per-second by outcome. MEANS: success is a served answer or a served refusal; error is a precondition, budget or dialogue-model failure. WATCH: a rising error share is the dialogue-model-path health signal \u2014 Modal unreachable, over budget, or a missing precondition \u2014 not a healthy turn; cross-check the AI spend and fuse panels.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 200
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          },
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (outcome) (rate(stacks_writing_assistant_dialogue_turn_count_total{app=\"$app\"}[$__rate_interval]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "type": "timeseries",
+      "title": "Writing-assistant dialogue turn latency",
+      "description": "WHAT: p50 and p95 end-to-end wall-time of a writing-assistant dialogue turn, in milliseconds. HOW: histogram_quantile over stacks_writing_assistant_dialogue_turn_duration_milliseconds_bucket, measured from request to the gated response. MEANS: the responsiveness of the Modal-served dialogue model plus retrieval and the output gate. WATCH: a p95 climbing into the tens of seconds is a cold-start or an overloaded model; a p50 rising with it is sustained slowness, not a cold tail.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 208
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(stacks_writing_assistant_dialogue_turn_duration_milliseconds_bucket{app=\"$app\"}[$__rate_interval])))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(stacks_writing_assistant_dialogue_turn_duration_milliseconds_bucket{app=\"$app\"}[$__rate_interval])))",
+          "legendFormat": "p95"
+        }
+      ]
+    },
+    {
+      "id": 39,
+      "type": "timeseries",
+      "title": "Writing-assistant per-turn feedback",
+      "description": "WHAT: rate of reader up/down ratings of writing-assistant turns, split by rating. HOW: rate over stacks_writing_assistant_feedback_count_total, one event per recorded rating; the value is ratings-per-second by rating. MEANS: how readers judge the turns they are served; the author's free-text comment is never a label. WATCH: a rising down share is the anti-sycophancy / answer-quality signal \u2014 the assistant is being rated unhelpful \u2014 read it against the dialogue turn and grounding panels.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 208
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          },
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (rating) (rate(stacks_writing_assistant_feedback_count_total{app=\"$app\"}[$__rate_interval]))",
+          "legendFormat": "{{rating}}"
+        }
+      ]
     }
   ]
 }
