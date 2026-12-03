@@ -8311,142 +8311,279 @@ h4 {
     border-top: 1px solid var(--border);
 }
 
+/* =========================================================================
+ * Writing assistant — MARGINALIA, not chat.
+ *
+ * The coach is the voice in the margin of your manuscript: a serif-italic
+ * gloss hung off a margin seam. The seam itself is the grounding verdict,
+ * read at a glance — SAGE and solid when the note is rooted in your own
+ * corpus, muted and DASHED when it is only musing, GOLD when it is a line the
+ * coach will not cross. The author's own questions stay in plain sans: the
+ * voice being annotated. Grounding is the one place this design spends
+ * boldness; everything else stays quiet. Every colour is a theme token, so
+ * the dark default and the light/blue/purple themes all stay correct.
+ * ====================================================================== */
+
+/* The invitation and the empty state are spoken in the coach's own hand. */
 .writing-assistant__hint,
 .writing-assistant__empty {
-    font-family: var(--font-body);
-    font-size: var(--size-sm);
+    font-family: var(--font-heading);
+    font-style: italic;
+    font-size: var(--size-base);
     color: var(--text-muted);
-    line-height: 1.6;
-    margin: var(--space-2) 0 0;
+    line-height: 1.7;
+    margin: var(--space-3) 0 0;
+    max-width: 48ch;
 }
 
+/* The log reads down the page like annotations in one margin — no left/right
+ * bubble see-saw. */
 .writing-assistant__log {
     display: flex;
     flex-direction: column;
-    gap: 1.25rem;
-    margin-bottom: var(--space-4);
+    gap: var(--space-5);
+    margin: var(--space-4) 0 var(--space-5);
 }
 
 .writing-assistant__exchange {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    gap: var(--space-3);
 }
 
+/* Base turn: strip the old chat-bubble chrome. The modifiers below give each
+ * turn its voice and its seam. */
 .writing-assistant__bubble {
     font-family: var(--font-body);
     font-size: var(--size-base);
-    line-height: 1.6;
-    padding: 0.7rem 0.9rem;
-    border-radius: var(--radius-sm);
+    line-height: 1.65;
+    max-width: 62ch;
+    padding: 0;
+    border-radius: 0;
+    background: none;
     white-space: pre-wrap;
 }
 
+/* The author's own question: the plain, present voice — what gets annotated. */
 .writing-assistant__bubble--user {
-    align-self: flex-end;
-    max-width: 85%;
-    background: var(--accent);
-    color: #fff;
-}
-
-.writing-assistant__bubble--assistant {
-    align-self: flex-start;
-    max-width: 95%;
-    background: rgba(0, 0, 0, 0.25);
-    border: 1px solid var(--border);
+    align-self: stretch;
     color: var(--text);
+    font-weight: 700;
 }
 
+/* Every coach turn hangs off a margin seam; this is the neutral default. */
+.writing-assistant__bubble--assistant,
 .writing-assistant__bubble--thinking,
 .writing-assistant__bubble--error {
-    color: var(--text-muted);
-    font-style: italic;
+    align-self: stretch;
+    padding: 0.1rem 0 0.1rem var(--space-4);
+    border-left: 2px solid var(--border);
 }
 
-/* A refusal is a boundary, not a brush-off: it is given its own treatment
- * rather than masquerading as an ordinary answer — the anti-sycophantic point
- * made visible, in the dark-academic gold the rest of the warning palette
- * uses. */
-.writing-assistant__bubble--boundary {
-    align-self: flex-start;
-    max-width: 95%;
-    background: rgba(184, 134, 11, 0.12);
-    border: 1px solid var(--warning);
+/* The coach speaks in a written gloss — Playfair italic, distinct from the
+ * author's sans. Two typefaces doing real work. */
+.writing-assistant__response {
+    margin: 0;
+    font-family: var(--font-heading);
+    font-style: italic;
+    font-size: var(--size-lg);
+    line-height: 1.6;
     color: var(--text);
+    white-space: pre-wrap;
+}
+
+/* The transient lines — thinking, transport error — are quieter and muted. */
+.writing-assistant__bubble--thinking,
+.writing-assistant__bubble--error {
+    font-family: var(--font-heading);
+    font-style: italic;
+    font-size: var(--size-base);
+    color: var(--text-muted);
+}
+
+/* Rooted in the corpus: the seam goes sage and solid. This is the hero — the
+ * product's honesty made visible. (Ordered after the neutral seam so it wins
+ * border-left-color at equal specificity.) */
+.writing-assistant__bubble--grounded {
+    border-left-color: var(--accent);
+}
+
+/* Unmoored: the seam frays to a dashed, muted line — the coach is visibly not
+ * standing on your words. */
+.writing-assistant__bubble--ungrounded {
+    border-left-style: dashed;
+    border-left-color: var(--text-muted);
+}
+
+/* A refusal is a line held, not a brush-off: a heavier gold seam and a gold
+ * heading that names the boundary, given the same care as an answer. */
+.writing-assistant__bubble--boundary {
+    align-self: stretch;
+    padding: 0.1rem 0 0.1rem var(--space-4);
+    border-left: 3px solid var(--warning);
 }
 
 .writing-assistant__boundary-label {
-    font-family: var(--font-body);
-    font-size: var(--size-sm);
+    margin: 0 0 var(--space-2);
+    font-family: var(--font-heading);
+    font-style: italic;
+    font-size: var(--size-lg);
     font-weight: 600;
     color: var(--warning);
-    margin: 0 0 0.4rem;
 }
 
-.writing-assistant__response {
-    margin: 0;
-    white-space: pre-wrap;
-}
-
-.writing-assistant__citations {
-    margin-top: var(--space-3);
-    padding-top: 0.6rem;
-    border-top: 1px dashed var(--border);
-}
-
-.writing-assistant__citations--none {
+/* The grounding line: sentence-case, no pill, no tracked caps. A small leaf
+ * ornament marks a rooted turn; an unmoored turn says so in plain words. */
+.writing-assistant__grounding {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.4rem;
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    font-family: var(--font-body);
     font-size: var(--size-sm);
-    color: var(--text-muted);
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+.writing-assistant__grounding--yes {
+    color: var(--accent-text);
+}
+
+.writing-assistant__grounding--yes::before {
+    content: "\276F";
+    transform: rotate(90deg);
+    font-size: 0.8em;
+}
+
+.writing-assistant__grounding--no {
+    color: var(--warning);
     font-style: italic;
 }
 
+/* Citations are your OWN words, quoted back only as grounding — set in the
+ * author's sans against a sage tick, never dressed up as the coach's answer. */
+.writing-assistant__citations {
+    margin-top: var(--space-4);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+}
+
 .writing-assistant__citations-label {
+    margin: 0 0 var(--space-2);
     font-family: var(--font-body);
     font-size: var(--size-xs);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     color: var(--text-muted);
-    margin: 0 0 0.4rem;
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+.writing-assistant__citations--none {
+    margin: var(--space-3) 0 0;
+    font-family: var(--font-heading);
+    font-style: italic;
+    font-size: var(--size-sm);
+    color: var(--text-muted);
 }
 
 .writing-assistant__citation {
     margin: 0 0 var(--space-2);
-    padding: 0.4rem var(--space-3);
+    padding: 0.2rem 0 0.2rem var(--space-3);
     border-left: 2px solid var(--accent);
     font-family: var(--font-body);
     font-size: var(--size-sm);
     color: var(--text-muted);
-    font-style: italic;
 }
 
+/* Per-turn feedback: two quiet text links, usefulness not enjoyment. */
+.writing-assistant__feedback {
+    display: flex;
+    gap: var(--space-4);
+    align-items: baseline;
+    margin-top: var(--space-4);
+}
+
+.writing-assistant__feedback-button {
+    padding: 0;
+    font-family: var(--font-body);
+    font-size: var(--size-xs);
+    color: var(--text-muted);
+    background: none;
+    border: none;
+    cursor: pointer;
+    transition: color 0.15s ease-in;
+}
+
+.writing-assistant__feedback-button:hover:not(:disabled) {
+    color: var(--accent-text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.writing-assistant__feedback-button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.writing-assistant__feedback-thanks {
+    margin: var(--space-4) 0 0;
+    font-family: var(--font-heading);
+    font-style: italic;
+    font-size: var(--size-sm);
+    color: var(--text-muted);
+}
+
+.writing-assistant__feedback-error {
+    font-family: var(--font-body);
+    font-size: var(--size-xs);
+    color: var(--error);
+}
+
+/* The input is a quiet well you write into; the send is the one sage action. */
 .writing-assistant__input-row {
     display: flex;
-    gap: 0.6rem;
+    gap: var(--space-3);
     align-items: flex-end;
+    margin-top: var(--space-5);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border);
 }
 
 .writing-assistant__input {
     flex: 1;
-    padding: 0.6rem var(--space-3);
+    padding: var(--space-3);
     font-family: var(--font-body);
     font-size: var(--size-base);
+    line-height: 1.6;
     color: var(--text);
     background: rgba(0, 0, 0, 0.25);
     border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     resize: vertical;
+    transition: border-color 0.15s ease-in;
+}
+
+.writing-assistant__input::placeholder {
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.writing-assistant__input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-color: var(--accent);
 }
 
 .writing-assistant__send {
-    padding: 0.6rem 1.2rem;
+    padding: var(--space-3) var(--space-5);
     font-family: var(--font-body);
     font-size: var(--size-base);
     color: #fff;
     background: var(--accent);
     border: none;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     cursor: pointer;
-    transition: background 0.2s ease-in;
+    transition: background 0.15s ease-in;
 }
 
 .writing-assistant__send:hover:not(:disabled) {
@@ -8458,70 +8595,172 @@ h4 {
     cursor: not-allowed;
 }
 
-/* The grounded flag, surfaced plainly on every answered turn: the assistant
- * does not get to claim it stands on the author's corpus when it does not. */
-.writing-assistant__grounding {
-    display: inline-block;
+/* One orchestrated motion, only in answer to the author's own action: a note
+ * settles in as it arrives; the "thinking" line breathes while it works. Both
+ * yield entirely to reduced-motion. */
+@media (prefers-reduced-motion: no-preference) {
+    .writing-assistant__bubble--assistant,
+    .writing-assistant__bubble--boundary {
+        animation: wa-note-in 0.4s ease-out both;
+    }
+
+    .writing-assistant__bubble--thinking {
+        animation: wa-breathe 1.4s ease-in-out infinite;
+    }
+
+    @keyframes wa-note-in {
+        from {
+            opacity: 0;
+            transform: translateY(0.25rem);
+        }
+
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+
+    @keyframes wa-breathe {
+        0%,
+        100% {
+            opacity: 0.5;
+        }
+
+        50% {
+            opacity: 1;
+        }
+    }
+}
+
+/* =========================================================================
+ * Writing-assistant DRAWER — the coach is summoned, not stacked.
+ *
+ * The editor keeps the full page width; the assistant lives off-canvas behind
+ * a sage handle on the right edge and slides in OVER the right side when the
+ * author wants it, scrolling inside its own panel so a growing conversation
+ * never pushes the editor off-screen. A full-viewport clip layer holds the
+ * off-canvas panel (so it adds no page scrollbar) and lets clicks fall through
+ * to the editor underneath everywhere but the handle and the panel.
+ * ====================================================================== */
+.writing-assistant-dock {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    /* above the app header (z-index 100) so the drawer's own header and its
+     * close control are never hidden behind the global nav. */
+    z-index: 200;
+}
+
+.writing-assistant-dock__handle,
+.writing-assistant-dock__panel {
+    pointer-events: auto;
+}
+
+/* The handle: a sage tab on the right edge, always reachable; it rides out to
+ * the drawer's edge when open so it never hides behind the panel. */
+.writing-assistant-dock__handle {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    transform: translateY(-50%);
+    writing-mode: vertical-rl;
+    padding: var(--space-4) var(--space-2);
     font-family: var(--font-body);
-    font-size: var(--size-xs);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    margin: var(--space-2) 0 0;
-    padding: 0.15rem var(--space-2);
-    border-radius: var(--radius-sm);
-}
-
-.writing-assistant__grounding--yes {
-    color: var(--accent-text);
-    background: rgba(74, 124, 89, 0.15);
-}
-
-.writing-assistant__grounding--no {
-    color: var(--warning);
-    background: rgba(184, 134, 11, 0.12);
-}
-
-/* Per-turn feedback: usefulness, not enjoyment. Two quiet buttons, no comment
- * box — the design omits that friction on purpose. */
-.writing-assistant__feedback {
-    display: flex;
-    gap: var(--space-2);
-    align-items: center;
-    margin-top: var(--space-3);
-}
-
-.writing-assistant__feedback-button {
-    padding: 0.3rem 0.7rem;
-    font-family: var(--font-body);
-    font-size: var(--size-xs);
-    color: var(--text-muted);
-    background: transparent;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    font-size: var(--size-sm);
+    letter-spacing: 0.02em;
+    color: #fff;
+    background: var(--accent);
+    border: none;
+    border-radius: var(--radius-md) 0 0 var(--radius-md);
     cursor: pointer;
-    transition: color 0.2s ease-in, border-color 0.2s ease-in;
+    box-shadow: -2px 0 10px rgba(0, 0, 0, 0.3);
+    transition: right 0.25s ease, background 0.15s ease-in;
 }
 
-.writing-assistant__feedback-button:hover:not(:disabled) {
-    color: var(--text);
-    border-color: var(--accent);
+.writing-assistant-dock__handle:hover {
+    background: var(--accent-hover);
 }
 
-.writing-assistant__feedback-button:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
+.writing-assistant-dock--open .writing-assistant-dock__handle {
+    right: min(26rem, 92vw);
 }
 
-.writing-assistant__feedback-thanks {
-    margin: var(--space-3) 0 0;
+/* The panel: off-canvas on the right, slid in on open, with its own internal
+ * scroll so the editor underneath is never displaced. */
+.writing-assistant-dock__panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: 100%;
+    width: 26rem;
+    max-width: 92vw;
+    margin: 0;
+    padding: var(--space-5);
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    border-left: 1px solid var(--border);
+    box-shadow: -12px 0 32px rgba(0, 0, 0, 0.45);
+    transform: translateX(100%);
+    transition: transform 0.25s ease;
+}
+
+.writing-assistant-dock--open .writing-assistant-dock__panel {
+    transform: translateX(0);
+}
+
+/* Panel header: the title and a quiet close control. */
+.writing-assistant-dock__header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex: 0 0 auto;
+    margin-bottom: var(--space-4);
+}
+
+.writing-assistant-dock__close {
+    padding: 0 var(--space-2);
     font-family: var(--font-body);
-    font-size: var(--size-xs);
+    font-size: 1.4rem;
+    line-height: 1;
     color: var(--text-muted);
-    font-style: italic;
+    background: none;
+    border: none;
+    cursor: pointer;
+    transition: color 0.15s ease-in;
 }
 
-.writing-assistant__feedback-error {
-    font-family: var(--font-body);
-    font-size: var(--size-xs);
-    color: var(--error);
+.writing-assistant-dock__close:hover {
+    color: var(--text);
+}
+
+/* Inside the drawer the body fills the remaining height, the log scrolls, and
+ * the input row stays pinned at the foot. */
+.writing-assistant-dock__panel .writing-assistant__body {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.writing-assistant-dock__panel .writing-assistant__log {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    margin: 0;
+    padding-right: var(--space-2);
+}
+
+.writing-assistant-dock__panel .writing-assistant__input-row {
+    flex: 0 0 auto;
+    margin-top: var(--space-4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .writing-assistant-dock__handle,
+    .writing-assistant-dock__panel {
+        transition: none;
+    }
 }

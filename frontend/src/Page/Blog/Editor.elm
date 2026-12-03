@@ -52,6 +52,10 @@ type alias Model =
     -- author try again. One rating per turn — a second tap on a settled turn
     -- is ignored.
     , feedback : Dict Int (RemoteData Http.Error ())
+
+    -- Whether the writing-assistant drawer is slid open. Closed by default so
+    -- the editor keeps the full width until the author summons the coach.
+    , assistantOpen : Bool
     }
 
 
@@ -76,6 +80,7 @@ type Msg
     | ChatReceived (Result Http.Error Api.ChatTurn)
     | RateTurn Int String
     | FeedbackSent Int (Result Http.Error ())
+    | ToggleAssistant
 
 
 type OutMsg
@@ -99,6 +104,7 @@ init mode maybeToken =
             , chatLog = []
             , chatPending = Nothing
             , feedback = Dict.empty
+            , assistantOpen = False
             }
 
         cmd =
@@ -135,6 +141,9 @@ update msg model maybeToken =
 
         SetTitle val ->
             ( { model | title = val, saving = NotAsked }, Cmd.none, NoOut )
+
+        ToggleAssistant ->
+            ( { model | assistantOpen = not model.assistantOpen }, Cmd.none, NoOut )
 
         SetBody val ->
             ( { model | body = val, saving = NotAsked }, Cmd.none, NoOut )
@@ -590,18 +599,51 @@ viewFeedback model =
 
 viewAssistant : Model -> Html Msg
 viewAssistant model =
-    aside [ class "writing-assistant" ]
-        [ h2 [ class "writing-assistant__title" ] [ text "Writing assistant" ]
-        , case model.mode of
-            New ->
-                p [ class "writing-assistant__hint" ]
-                    [ text "Save a draft first — then I can help you think this post through, grounded in your own writing." ]
+    let
+        openClass =
+            if model.assistantOpen then
+                " writing-assistant-dock--open"
 
-            Edit _ ->
-                div [ class "writing-assistant__body" ]
-                    [ viewChatLog model
-                    , viewChatInput model
+            else
+                ""
+    in
+    div [ class ("writing-assistant-dock" ++ openClass) ]
+        [ button
+            [ class "writing-assistant-dock__handle"
+            , type_ "button"
+            , onClick ToggleAssistant
+            , attribute "aria-expanded"
+                (if model.assistantOpen then
+                    "true"
+
+                 else
+                    "false"
+                )
+            , attribute "aria-label" "Open the writing assistant"
+            ]
+            [ text "Writing assistant" ]
+        , aside [ class "writing-assistant writing-assistant-dock__panel" ]
+            [ div [ class "writing-assistant-dock__header" ]
+                [ h2 [ class "writing-assistant__title" ] [ text "Writing assistant" ]
+                , button
+                    [ class "writing-assistant-dock__close"
+                    , type_ "button"
+                    , onClick ToggleAssistant
+                    , attribute "aria-label" "Close the writing assistant"
                     ]
+                    [ text "×" ]
+                ]
+            , case model.mode of
+                New ->
+                    p [ class "writing-assistant__hint" ]
+                        [ text "Save a draft first — then I can help you think this post through, grounded in your own writing." ]
+
+                Edit _ ->
+                    div [ class "writing-assistant__body" ]
+                        [ viewChatLog model
+                        , viewChatInput model
+                        ]
+            ]
         ]
 
 
@@ -679,7 +721,7 @@ viewTurn index feedback turn =
                 ]
 
         Nothing ->
-            div [ class "writing-assistant__bubble writing-assistant__bubble--assistant" ]
+            div [ class ("writing-assistant__bubble writing-assistant__bubble--assistant " ++ groundingSeam turn.grounded) ]
                 [ p [ class "writing-assistant__response" ] [ text turn.response ]
                 , viewGrounding turn.grounded
                 , viewCitations turn
@@ -702,6 +744,20 @@ refusalLabel reason =
 
         _ ->
             "That one I have to decline."
+
+
+{-| The margin seam carries the grounding verdict at a glance: sage and solid
+when the turn is rooted in the author's corpus, dashed and muted when it is
+not — the same honesty the grounding line states in words.
+-}
+groundingSeam : Maybe Bool -> String
+groundingSeam grounded =
+    case grounded of
+        Just True ->
+            "writing-assistant__bubble--grounded"
+
+        _ ->
+            "writing-assistant__bubble--ungrounded"
 
 
 {-| The server's `grounded` flag, surfaced plainly on every answered turn. The
