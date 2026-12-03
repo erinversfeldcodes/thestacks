@@ -121,6 +121,12 @@ expectedAuth route =
         SettingsPrivacy ->
             True
 
+        SettingsWritingAssistant ->
+            True
+
+        SettingsCorpus ->
+            True
+
         BlogArchive ->
             False
 
@@ -132,6 +138,9 @@ expectedAuth route =
 
         BlogPost _ ->
             False
+
+        BlogMine ->
+            True
 
         AdminSourceApproval ->
             True
@@ -212,10 +221,13 @@ allRoutes =
     , ( "MarketplaceMyListings", MarketplaceMyListings )
     , ( "MarketplaceDetail", MarketplaceDetail "l1" )
     , ( "SettingsPrivacy", SettingsPrivacy )
+    , ( "SettingsWritingAssistant", SettingsWritingAssistant )
+    , ( "SettingsCorpus", SettingsCorpus )
     , ( "BlogArchive", BlogArchive )
     , ( "BlogNew", BlogNew )
     , ( "BlogEdit", BlogEdit "s1" )
     , ( "BlogPost", BlogPost "s1" )
+    , ( "BlogMine", BlogMine )
     , ( "AdminSourceApproval", AdminSourceApproval )
     , ( "AdminScraperConfig", AdminScraperConfig )
     , ( "AdminBookModeration", AdminBookModeration )
@@ -311,12 +323,12 @@ suite =
         [ describe "requiresAuth matrix (full Route union)"
             (List.map matrixTest allRoutes)
         , describe "requiresAuth counts"
-            [ test "22 public routes and 24 protected routes are enumerated" <|
+            [ test "22 public routes and 27 protected routes are enumerated" <|
                 \() ->
                     ( List.length (List.filter (\( _, r ) -> not (Main.requiresAuth r)) allRoutes)
                     , List.length (List.filter (\( _, r ) -> Main.requiresAuth r) allRoutes)
                     )
-                        |> Expect.equal ( 22, 24 )
+                        |> Expect.equal ( 22, 27 )
             ]
         , describe "admin elevation is the SERVER's answer, not the presence of a credential"
             [ -- ⛔ THESE REPLACE THREE TESTS THAT ASSERTED THE OPPOSITE, and the

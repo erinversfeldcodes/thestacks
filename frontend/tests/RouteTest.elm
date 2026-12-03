@@ -60,10 +60,13 @@ allRoutes =
     , MarketplaceMyListings
     , MarketplaceDetail "listing-1"
     , SettingsPrivacy
+    , SettingsWritingAssistant
+    , SettingsCorpus
     , BlogArchive
     , BlogNew
     , BlogEdit "post-1"
     , BlogPost "post-1"
+    , BlogMine
     , AdminSourceApproval
     , AdminScraperConfig
     , AdminBookModeration
@@ -178,6 +181,12 @@ routeLabel route =
         SettingsPrivacy ->
             "SettingsPrivacy"
 
+        SettingsWritingAssistant ->
+            "SettingsWritingAssistant"
+
+        SettingsCorpus ->
+            "SettingsCorpus"
+
         BlogArchive ->
             "BlogArchive"
 
@@ -189,6 +198,9 @@ routeLabel route =
 
         BlogPost _ ->
             "BlogPost"
+
+        BlogMine ->
+            "BlogMine"
 
         AdminSourceApproval ->
             "AdminSourceApproval"

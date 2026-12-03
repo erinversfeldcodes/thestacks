@@ -8,7 +8,7 @@ gathered under the "You" / "Privacy" / "Your data" headings, and the current
 sub-page is marked with `aria-current="page"` — the semantic current-page
 treatment that both announces "you are here" and drives the active styling.
 
-These tests pin the grouping, the six-item roster (Consent folded into Privacy),
+These tests pin the grouping, the eight-item roster (Consent folded into Privacy),
 and the active-state semantics. Two of them are ORACLES for the redesign: they
 fail against the old flat, un-grouped, `aria-current`-less nav.
 
@@ -43,7 +43,7 @@ expectedGroups =
     [ "You", "Privacy", "Your data" ]
 
 
-{-| The six hub destinations (Consent folded into Privacy), with canonical paths.
+{-| The eight hub destinations (Consent folded into Privacy), with canonical paths.
 -}
 expectedItems : List ( String, String )
 expectedItems =
@@ -53,6 +53,8 @@ expectedItems =
     , ( "Privacy & consent", Route.toPath SettingsPrivacy )
     , ( "Audit Log", Route.toPath SettingsAuditLog )
     , ( "Your Data Insights", Route.toPath Insights )
+    , ( "Writing assistant", Route.toPath SettingsWritingAssistant )
+    , ( "Writing corpus", Route.toPath SettingsCorpus )
     ]
 
 
@@ -90,12 +92,12 @@ suite =
                         |> Query.count (Expect.equal 3)
             ]
         , describe "sidebar roster"
-            [ test "renders exactly six nav links" <|
+            [ test "renders exactly eight nav links" <|
                 \_ ->
                     viewFor SettingsProfile
                         |> Query.findAll [ Selector.class "settings-hub__nav-link" ]
-                        |> Query.count (Expect.equal 6)
-            , test "renders each of the six labels" <|
+                        |> Query.count (Expect.equal 8)
+            , test "renders each of the eight labels" <|
                 \_ ->
                     viewFor SettingsProfile
                         |> (\hub ->

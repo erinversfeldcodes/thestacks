@@ -43,6 +43,8 @@ testModel =
     , origin = "https://thestacks.test"
     , syndication = Nothing
     , now = Nothing
+    , deleteConfirming = False
+    , deleting = NotAsked
     }
 
 
