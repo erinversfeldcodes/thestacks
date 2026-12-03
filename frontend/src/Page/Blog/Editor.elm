@@ -86,6 +86,11 @@ type Msg
 type OutMsg
     = NoOut
     | SessionExpired
+      -- The first save of a NEW post returns its id so the shell can replace the
+      -- URL with /blog/:id/edit — making the saved draft bookmarkable and
+      -- reload-safe instead of stranded on /blog/new. Carried as a String so the
+      -- editor need not depend on the route module.
+    | DraftUrlReady String
 
 
 init : Mode -> Maybe Api.Credentials -> ( Model, Cmd Msg )
@@ -310,10 +315,27 @@ update msg model maybeToken =
 
                             else
                                 Cmd.none
+
+                        -- Only the first SAVE-DRAFT of a new post asks the shell
+                        -- to swap the URL to /blog/:id/edit. A first save via
+                        -- PUBLISH is left alone: the publish flow owns the
+                        -- completion (and the "View post" link), and re-routing
+                        -- mid-publish would strand its result. A subsequent save
+                        -- (already Edit) keeps its URL and its chat.
+                        firstSaveOutMsg =
+                            case ( model.mode, model.publishing ) of
+                                ( New, Loading ) ->
+                                    NoOut
+
+                                ( New, _ ) ->
+                                    DraftUrlReady newId
+
+                                _ ->
+                                    NoOut
                     in
                     ( { model | saving = Success (), mode = newMode }
                     , publishCmd
-                    , NoOut
+                    , firstSaveOutMsg
                     )
 
                 Err err ->

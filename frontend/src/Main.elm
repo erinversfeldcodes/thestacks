@@ -2815,6 +2815,14 @@ update msg model =
                         BlogEditor.SessionExpired ->
                             handleSessionExpiry model
 
+                        BlogEditor.DraftUrlReady newId ->
+                            ( { model | page = PageBlogEditor newSubModel }
+                            , Cmd.batch
+                                [ Cmd.map BlogEditorMsg subCmd
+                                , Nav.replaceUrl model.key (Route.toPath (Route.BlogEdit newId))
+                                ]
+                            )
+
                 _ ->
                     ( model, Cmd.none )
 
