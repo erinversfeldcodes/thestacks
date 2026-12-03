@@ -32,6 +32,8 @@ module Api exposing
     , ConfirmError(..)
     , ConfirmOutcome(..)
     , ConfirmResponse
+    , CorpusChunk
+    , CorpusWork
     , Credential(..)
     , Credentials
     , Deanonymisation
@@ -109,6 +111,7 @@ module Api exposing
     , adminSourcesRequest
     , adminSourcesResponseDecoder
     , adminVerifyMfaRequest
+    , annotateChunkRequest
     , approveSourceRequest
     , assistantSessionsDecoder
     , associationVerdictRequest
@@ -138,6 +141,8 @@ module Api exposing
     , confirmResponseDecoder
     , confirmResponseToResult
     , cookieSession
+    , corpusChunksDecoder
+    , corpusWorksDecoder
     , createAdminInviteRequest
     , createBlogPostRequest
     , createCommentRequest
@@ -163,6 +168,8 @@ module Api exposing
     , getBookRequest
     , getBookshelfRequest
     , getCatalogueRequest
+    , getCorpusChunksRequest
+    , getCorpusWorksRequest
     , getInferencesRequest
     , getListingsRequest
     , getProfileRequest
@@ -181,6 +188,7 @@ module Api exposing
     , importRequest
     , importRowDecoder
     , importRowsRequest
+    , importWritingRequest
     , inboxItemDecoder
     , inboxKindDecoder
     , initUploadRequest
@@ -3054,6 +3062,153 @@ deleteAssistantSessionRequest id =
     , url = Api.Url.path [ "api", "writing-assistant", "sessions", id ] []
     , body = NoBody
     }
+
+
+{-| A document the reader has imported into their writing corpus, as listed by
+`GET /api/writing/works` (newest first). `chunkCount` is how many retrievable
+pieces the import produced; the chunks themselves are fetched lazily when a work
+is expanded.
+-}
+type alias CorpusWork =
+    { id : String
+    , title : String
+    , sourceFormat : String
+    , importedAt : String
+    , chunkCount : Int
+    }
+
+
+corpusWorkDecoder : Decoder CorpusWork
+corpusWorkDecoder =
+    Decode.map5 CorpusWork
+        (Decode.field "id" Decode.string)
+        (Decode.field "title" Decode.string)
+        (Decode.field "source_format" Decode.string)
+        (Decode.field "imported_at" Decode.string)
+        (Decode.field "chunk_count" Decode.int)
+
+
+{-| Decodes `GET /api/writing/works` — the reader's own imported works, under
+the `works` key.
+-}
+corpusWorksDecoder : Decoder (List CorpusWork)
+corpusWorksDecoder =
+    Decode.field "works" (Decode.list corpusWorkDecoder)
+
+
+{-| One retrievable chunk of an imported work, carrying the reader's own
+annotation. `chunkText` is the owner's DECRYPTED text — only ever sent to the
+owner, which is why there is a page to show it at all. `tags` is an empty list
+rather than absent when nothing is set; `exemplarQuality` and `note` are the
+annotation's genuinely optional fields.
+-}
+type alias CorpusChunk =
+    { id : String
+    , chunkIndex : Int
+    , chunkText : String
+    , charStart : Int
+    , charEnd : Int
+    , tags : List String
+    , exemplarQuality : Maybe Int
+    , doNotRetrieve : Bool
+    , note : Maybe String
+    }
+
+
+corpusChunkDecoder : Decoder CorpusChunk
+corpusChunkDecoder =
+    Decode.succeed CorpusChunk
+        |> andMap (Decode.field "id" Decode.string)
+        |> andMap (Decode.field "chunk_index" Decode.int)
+        |> andMap (Decode.field "chunk_text" Decode.string)
+        |> andMap (Decode.field "char_start" Decode.int)
+        |> andMap (Decode.field "char_end" Decode.int)
+        |> andMap (Decode.field "tags" (Decode.list Decode.string))
+        |> andMap (Decode.field "exemplar_quality" (Decode.nullable Decode.int))
+        |> andMap (Decode.field "do_not_retrieve" Decode.bool)
+        |> andMap (Decode.field "note" (Decode.nullable Decode.string))
+
+
+{-| Decodes `GET /api/writing/works/:work_id/chunks` — the owner's decrypted
+chunks for one work, under the `chunks` key.
+-}
+corpusChunksDecoder : Decoder (List CorpusChunk)
+corpusChunksDecoder =
+    Decode.field "chunks" (Decode.list corpusChunkDecoder)
+
+
+{-| `GET /api/writing/works` — the reader's own imported works, as data. Gated
+behind the `writing_assistant` consent, so it answers 403 without it; the page
+reads that status to show the consent prompt rather than a bare failure.
+-}
+getCorpusWorksRequest : RequestSpec
+getCorpusWorksRequest =
+    { method = "GET"
+    , url = Api.Url.path [ "api", "writing", "works" ] []
+    , body = NoBody
+    }
+
+
+{-| `GET /api/writing/works/:work_id/chunks` — the owner's chunks for one work.
+-}
+getCorpusChunksRequest : String -> RequestSpec
+getCorpusChunksRequest workId =
+    { method = "GET"
+    , url = Api.Url.path [ "api", "writing", "works", workId, "chunks" ] []
+    , body = NoBody
+    }
+
+
+{-| `POST /api/writing/import` — import a document into the corpus. `content` is
+the file's bytes, base64-encoded; `format` is one of pdf/epub/docx/md/txt. 201
+answers `{work_id, chunks}`; the page refreshes the works list rather than
+reading that body.
+-}
+importWritingRequest : { title : String, format : String, content : String } -> RequestSpec
+importWritingRequest { title, format, content } =
+    { method = "POST"
+    , url = Api.Url.path [ "api", "writing", "import" ] []
+    , body =
+        JsonBody
+            (Encode.object
+                [ ( "title", Encode.string title )
+                , ( "format", Encode.string format )
+                , ( "content", Encode.string content )
+                ]
+            )
+    }
+
+
+{-| `POST /api/writing/chunks/:embedding_id/annotations` — set the reader's
+annotation on one chunk. Idempotent server-side: re-posting replaces the
+annotation, so a checkbox toggle is just another post of the full set. All four
+fields travel every time; `exemplarQuality` and `note` encode as JSON `null`
+when unset.
+-}
+annotateChunkRequest : String -> { tags : List String, exemplarQuality : Maybe Int, doNotRetrieve : Bool, note : Maybe String } -> RequestSpec
+annotateChunkRequest embeddingId annotation =
+    { method = "POST"
+    , url = Api.Url.path [ "api", "writing", "chunks", embeddingId, "annotations" ] []
+    , body =
+        JsonBody
+            (Encode.object
+                [ ( "tags", Encode.list Encode.string annotation.tags )
+                , ( "exemplar_quality", encodeNullableInt annotation.exemplarQuality )
+                , ( "do_not_retrieve", Encode.bool annotation.doNotRetrieve )
+                , ( "note", encodeNullableString annotation.note )
+                ]
+            )
+    }
+
+
+encodeNullableInt : Maybe Int -> Encode.Value
+encodeNullableInt =
+    Maybe.map Encode.int >> Maybe.withDefault Encode.null
+
+
+encodeNullableString : Maybe String -> Encode.Value
+encodeNullableString =
+    Maybe.map Encode.string >> Maybe.withDefault Encode.null
 
 
 {-| A single subject with the number of the user's own books that carry it.

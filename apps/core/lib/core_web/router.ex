@@ -232,6 +232,8 @@ defmodule CoreWeb.Router do
   scope "/api", StacksWeb do
     pipe_through [:api, :authenticated, :rate_limit_upload]
     post "/writing/import", WritingController, :import
+    get "/writing/works", WritingController, :works
+    get "/writing/works/:work_id/chunks", WritingController, :chunks
     post "/writing/works/:work_id/annotations", WritingController, :annotate_work
     post "/writing/chunks/:embedding_id/annotations", WritingController, :annotate_chunk
     post "/blog/posts/:id/chat", BlogAssistantController, :chat

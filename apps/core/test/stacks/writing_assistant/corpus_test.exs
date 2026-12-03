@@ -81,4 +81,52 @@ defmodule Stacks.WritingAssistant.CorpusTest do
       assert a.work_id == nil
     end
   end
+
+  describe "list_works/1 and list_chunks/2" do
+    test "list_works returns the caller's own works newest-first, with chunk counts + decrypted title" do
+      user = insert(:user)
+      other = insert(:user)
+      {:ok, %{work: w1, chunks: c1}} = Corpus.import_document(user.id, "First", @content, "md")
+      {:ok, %{work: w2}} = Corpus.import_document(user.id, "Second", @content, "txt")
+      Corpus.import_document(other.id, "Theirs", @content, "md")
+
+      works = Corpus.list_works(user.id)
+
+      assert Enum.map(works, & &1.id) == [w2.id, w1.id]
+      w1_row = Enum.find(works, &(&1.id == w1.id))
+      assert w1_row.chunk_count == c1
+      assert w1_row.title == "First"
+    end
+
+    test "list_chunks returns a work's chunks in order, text decrypted, with any annotation" do
+      user = insert(:user)
+      {:ok, %{work: work}} = Corpus.import_document(user.id, "W", @content, "md")
+
+      chunks = Corpus.list_chunks(user.id, work.id)
+      assert chunks != []
+      first = hd(chunks)
+      assert is_binary(first.chunk_text)
+      assert first.do_not_retrieve == false
+
+      {:ok, _} = Corpus.annotate_chunk(user.id, first.id, %{do_not_retrieve: true, tags: ["x"]})
+      reloaded = Corpus.list_chunks(user.id, work.id) |> Enum.find(&(&1.id == first.id))
+      assert reloaded.do_not_retrieve == true
+      assert reloaded.tags == ["x"]
+    end
+  end
+
+  describe "annotate idempotency" do
+    test "re-annotating a chunk REPLACES (not appends), so toggling do_not_retrieve off un-redacts" do
+      user = insert(:user)
+      {:ok, %{work: work}} = Corpus.import_document(user.id, "W", @content, "md")
+      [chunk | _] = Repo.all(from(e in Embedding, where: e.source_id == ^work.id))
+
+      {:ok, _} = Corpus.annotate_chunk(user.id, chunk.id, %{do_not_retrieve: true})
+      {:ok, _} = Corpus.annotate_chunk(user.id, chunk.id, %{do_not_retrieve: false})
+
+      rows = Repo.all(from(a in CorpusAnnotation, where: a.embedding_id == ^chunk.id))
+      assert length(rows) == 1
+      assert hd(rows).do_not_retrieve == false
+    end
+  end
 end

@@ -44,6 +44,7 @@ type Route
     | SettingsNotifications
     | SettingsAuditLog
     | SettingsWritingAssistant
+    | SettingsCorpus
     | Insights
     | CostTransparency
     | Metrics
@@ -102,6 +103,7 @@ parser =
           Parser.map SettingsPrivacy (s "settings" </> s "consent")
         , Parser.map SettingsAuditLog (s "settings" </> s "audit-log")
         , Parser.map SettingsWritingAssistant (s "settings" </> s "writing-assistant")
+        , Parser.map SettingsCorpus (s "settings" </> s "writing-corpus")
         , Parser.map Insights (s "me" </> s "insights")
         , Parser.map SettingsProfile (s "settings")
         , Parser.map CostTransparency (s "costs")
@@ -200,6 +202,9 @@ toPath route =
 
         SettingsWritingAssistant ->
             "/settings/writing-assistant"
+
+        SettingsCorpus ->
+            "/settings/writing-corpus"
 
         Insights ->
             "/me/insights"
@@ -406,6 +411,9 @@ toPattern route =
         SettingsWritingAssistant ->
             toPath SettingsWritingAssistant
 
+        SettingsCorpus ->
+            toPath SettingsCorpus
+
         Insights ->
             toPath Insights
 
@@ -504,6 +512,9 @@ isSettingsRoute route =
             True
 
         SettingsWritingAssistant ->
+            True
+
+        SettingsCorpus ->
             True
 
         Insights ->

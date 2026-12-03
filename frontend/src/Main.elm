@@ -103,6 +103,7 @@ import Page.ResetPassword as ResetPassword
 import Page.Search as Search
 import Page.Settings as Settings
 import Page.Settings.AuditLog as AuditLog
+import Page.Settings.Corpus as CorpusSettings
 import Page.Settings.Notifications as Notifications
 import Page.Settings.Password as Password
 import Page.Settings.Privacy as Privacy
@@ -216,6 +217,7 @@ type Page
     | PageSearch Search.Model
     | PageSettingsAuditLog AuditLog.Model
     | PageSettingsWritingAssistant WritingAssistantSettings.Model
+    | PageSettingsCorpus CorpusSettings.Model
     | PageInsights Insights.Model
     | PageSettingsProfile Profile.Model
     | PageSettingsPassword Password.Model
@@ -1304,6 +1306,13 @@ initPageAuthenticated config route origin maybeAuth adminToken maybePreviousRout
             in
             ( PageSettingsWritingAssistant model, Cmd.map WritingAssistantMsg cmd )
 
+        SettingsCorpus ->
+            let
+                ( model, cmd ) =
+                    CorpusSettings.init maybeToken
+            in
+            ( PageSettingsCorpus model, Cmd.map CorpusSettingsMsg cmd )
+
         Insights ->
             let
                 ( model, cmd ) =
@@ -1972,6 +1981,7 @@ type Msg
     | SearchMsg Search.Msg
     | AuditLogMsg AuditLog.Msg
     | WritingAssistantMsg WritingAssistantSettings.Msg
+    | CorpusSettingsMsg CorpusSettings.Msg
     | InsightsMsg Insights.Msg
     | ProfileMsg Profile.Msg
     | PasswordMsg Password.Msg
@@ -2463,6 +2473,25 @@ update msg model =
                             )
 
                         WritingAssistantSettings.SessionExpired ->
+                            handleSessionExpiry model
+
+                _ ->
+                    ( model, Cmd.none )
+
+        CorpusSettingsMsg subMsg ->
+            case model.page of
+                PageSettingsCorpus subModel ->
+                    let
+                        ( newSubModel, subCmd, outMsg ) =
+                            CorpusSettings.update subMsg subModel
+                    in
+                    case outMsg of
+                        CorpusSettings.NoOut ->
+                            ( { model | page = PageSettingsCorpus newSubModel }
+                            , Cmd.map CorpusSettingsMsg subCmd
+                            )
+
+                        CorpusSettings.SessionExpired ->
                             handleSessionExpiry model
 
                 _ ->
@@ -3927,6 +3956,9 @@ pageTitle page =
         PageSettingsWritingAssistant _ ->
             titled "Writing assistant"
 
+        PageSettingsCorpus _ ->
+            titled "Writing corpus"
+
         PageInsights _ ->
             titled "What Your Data Reveals"
 
@@ -4513,6 +4545,10 @@ viewPage model =
         PageSettingsWritingAssistant subModel ->
             viewSettingsHub model.route
                 (Html.map WritingAssistantMsg (WritingAssistantSettings.view subModel))
+
+        PageSettingsCorpus subModel ->
+            viewSettingsHub model.route
+                (Html.map CorpusSettingsMsg (CorpusSettings.view subModel))
 
         PageInsights subModel ->
             viewSettingsHub model.route

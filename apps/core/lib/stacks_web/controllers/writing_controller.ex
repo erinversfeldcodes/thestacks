@@ -40,6 +40,40 @@ defmodule StacksWeb.WritingController do
     conn |> put_status(201) |> json(%{annotation_id: annotation.id})
   end
 
+  def works(conn, _params) do
+    user = Guardian.Plug.current_resource(conn)
+    json(conn, %{works: Enum.map(Corpus.list_works(user.id), &render_work/1)})
+  end
+
+  def chunks(conn, %{"work_id" => work_id}) do
+    user = Guardian.Plug.current_resource(conn)
+    json(conn, %{chunks: Enum.map(Corpus.list_chunks(user.id, work_id), &render_chunk/1)})
+  end
+
+  defp render_work(w) do
+    %{
+      id: w.id,
+      title: w.title,
+      source_format: w.source_format,
+      imported_at: w.imported_at,
+      chunk_count: w.chunk_count
+    }
+  end
+
+  defp render_chunk(c) do
+    %{
+      id: c.id,
+      chunk_index: c.chunk_index,
+      chunk_text: c.chunk_text,
+      char_start: c.char_start,
+      char_end: c.char_end,
+      tags: c.tags,
+      exemplar_quality: c.exemplar_quality,
+      do_not_retrieve: c.do_not_retrieve,
+      note: c.note
+    }
+  end
+
   defp respond_import(conn, {:ok, %{work: work, chunks: chunks}}),
     do: conn |> put_status(201) |> json(%{work_id: work.id, chunks: chunks})
 

@@ -22,10 +22,12 @@ defmodule Stacks.WritingAssistant.Corpus do
 
   require Logger
 
+  import Ecto.Query
+
   alias Core.Repo
   alias Stacks.AI.Client, as: AIClient
   alias Stacks.Scope
-  alias Stacks.WritingAssistant.{CorpusAnnotation, Embedder, ImportedWork}
+  alias Stacks.WritingAssistant.{CorpusAnnotation, Embedder, Embedding, ImportedWork}
 
   @supported_formats ~w(pdf epub docx md txt)
 
@@ -84,6 +86,89 @@ defmodule Stacks.WritingAssistant.Corpus do
     end)
   end
 
+  @doc """
+  The caller's imported works, newest first, with a chunk count. The title
+  decrypts for the owner (it is `EncryptedBinary`); the user scope keeps every
+  row the caller's own.
+  """
+  @spec list_works(Ecto.UUID.t()) :: [map()]
+  def list_works(user_id) do
+    Scope.with_user(user_id, fn ->
+      works =
+        Repo.all(
+          from(w in ImportedWork,
+            where: w.user_id == ^user_id,
+            order_by: [desc: w.imported_at]
+          )
+        )
+
+      counts =
+        from(e in Embedding,
+          where: e.user_id == ^user_id and e.source_type == "imported_work",
+          group_by: e.source_id,
+          select: {e.source_id, count(e.id)}
+        )
+        |> Repo.all()
+        |> Map.new()
+
+      Enum.map(works, fn w ->
+        %{
+          id: w.id,
+          title: w.title,
+          source_format: w.source_format,
+          imported_at: w.imported_at,
+          chunk_count: Map.get(counts, w.id, 0)
+        }
+      end)
+    end)
+  end
+
+  @doc """
+  The chunks of ONE of the caller's works, in order, each with any annotation
+  (tags / exemplar_quality / do_not_retrieve / note). The chunk text and the note
+  decrypt for the owner; the work scope keeps every row the caller's own.
+  """
+  @spec list_chunks(Ecto.UUID.t(), Ecto.UUID.t()) :: [map()]
+  def list_chunks(user_id, work_id) do
+    Scope.with_user(user_id, fn ->
+      chunks =
+        Repo.all(
+          from(e in Embedding,
+            where:
+              e.user_id == ^user_id and e.source_type == "imported_work" and
+                e.source_id == ^work_id,
+            order_by: [asc: e.chunk_index]
+          )
+        )
+
+      annotations =
+        from(a in CorpusAnnotation,
+          where: a.user_id == ^user_id and not is_nil(a.embedding_id)
+        )
+        |> Repo.all()
+        |> Map.new(fn a -> {a.embedding_id, a} end)
+
+      Enum.map(chunks, fn c -> chunk_summary(c, Map.get(annotations, c.id)) end)
+    end)
+  end
+
+  defp chunk_summary(chunk, annotation) do
+    %{
+      id: chunk.id,
+      chunk_index: chunk.chunk_index,
+      chunk_text: chunk.chunk_text,
+      char_start: chunk.char_start,
+      char_end: chunk.char_end,
+      tags: annotation_field(annotation, :tags, []),
+      exemplar_quality: annotation_field(annotation, :exemplar_quality, nil),
+      do_not_retrieve: annotation_field(annotation, :do_not_retrieve, false),
+      note: annotation_field(annotation, :note, nil)
+    }
+  end
+
+  defp annotation_field(nil, _key, default), do: default
+  defp annotation_field(annotation, key, _default), do: Map.get(annotation, key)
+
   @doc "Annotate a whole imported work (tags, exemplar_quality, do_not_retrieve, note)."
   @spec annotate_work(Ecto.UUID.t(), Ecto.UUID.t(), map()) ::
           {:ok, CorpusAnnotation.t()} | {:error, term()}
@@ -98,6 +183,12 @@ defmodule Stacks.WritingAssistant.Corpus do
 
   defp annotate(user_id, target, attrs) do
     Scope.with_user(user_id, fn ->
+      # Idempotent: one annotation per target. Replacing (not appending) is what
+      # makes a toggle UI correct — flipping `do_not_retrieve` OFF must actually
+      # un-redact, which an append-only history (an old `true` row still present
+      # at the retrieval seam) would silently defeat.
+      delete_existing_annotation(user_id, target)
+
       annotation =
         Repo.insert!(%CorpusAnnotation{
           user_id: user_id,
@@ -111,6 +202,16 @@ defmodule Stacks.WritingAssistant.Corpus do
 
       {:ok, annotation}
     end)
+  end
+
+  defp delete_existing_annotation(user_id, work_id: work_id, embedding_id: nil) do
+    from(a in CorpusAnnotation, where: a.user_id == ^user_id and a.work_id == ^work_id)
+    |> Repo.delete_all()
+  end
+
+  defp delete_existing_annotation(user_id, work_id: nil, embedding_id: embedding_id) do
+    from(a in CorpusAnnotation, where: a.user_id == ^user_id and a.embedding_id == ^embedding_id)
+    |> Repo.delete_all()
   end
 
   defp ensure_extracted(char_count) when is_integer(char_count) and char_count > 0, do: :ok
