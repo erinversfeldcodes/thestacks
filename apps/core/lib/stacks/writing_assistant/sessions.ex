@@ -1,6 +1,6 @@
 defmodule Stacks.WritingAssistant.Sessions do
   @moduledoc """
-  Reading and deleting the author's OWN writing-assistant sessions (US-12.2.2).
+  Reading and deleting the author's OWN writing-assistant sessions.
 
   A session row (`op.blog_assistant_sessions`) carries only METADATA — status,
   topic, model, started_at — never prompt or response TEXT (the conversation is

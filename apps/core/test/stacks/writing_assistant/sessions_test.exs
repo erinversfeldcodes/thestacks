@@ -1,6 +1,6 @@
 defmodule Stacks.WritingAssistant.SessionsTest do
   @moduledoc """
-      The author manages their OWN writing-assistant sessions (US-12.2.2): the
+      The author manages their OWN writing-assistant sessions: the
       list is their sessions only, newest first, with a feedback count and NO
       prompt/response text; deleting one is owner-scoped and cascades its
       feedback; a session owned by someone else — or a malformed id — is

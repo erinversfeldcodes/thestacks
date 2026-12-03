@@ -6,14 +6,14 @@ import { mintSession, injectSession } from "./helpers";
  * The author's own-content lifecycle — the gaps the blog-domain audit found and
  * this branch fixes:
  *
- *   #652  the editor REPLACES the URL with /blog/:id/edit on the first save, so a
- *         saved draft is bookmarkable and survives a reload (it used to strand on
- *         /blog/new and be lost).
- *   #650  "Your posts" (/blog/mine) lists the author's OWN drafts (with a Draft
- *         badge) and published posts — the only surface a saved draft is
- *         reachable from (the public archive shows published posts only).
- *   #651  the owner can delete their own post behind a confirm, and is routed
- *         back to "Your posts".
+ *   - the editor REPLACES the URL with /blog/:id/edit on the first save, so a
+ *     saved draft is bookmarkable and survives a reload (it used to strand on
+ *     /blog/new and be lost).
+ *   - "Your posts" (/blog/mine) lists the author's OWN drafts (with a Draft
+ *     badge) and published posts — the only surface a saved draft is
+ *     reachable from (the public archive shows published posts only).
+ *   - the owner can delete their own post behind a confirm, and is routed
+ *     back to "Your posts".
  *
  * Auth is a minted `.test`-domain session (no `:auth` bucket, no real login).
  */
@@ -48,11 +48,11 @@ test("a saved draft gets its own URL, shows in Your Posts, and can be deleted", 
     .fill("A draft to prove the come-back-to-it loop works end to end.");
   await page.getByRole("button", { name: "Save Draft" }).click();
 
-  // #652 — the URL is replaced with the draft's own edit path.
+  // the URL is replaced with the draft's own edit path.
   await expect(page).toHaveURL(/\/blog\/[^/]+\/edit$/, { timeout: 30000 });
   const editUrl = page.url();
 
-  // #652 — a reload reloads the SAME draft (title field still populated), i.e.
+  // a reload reloads the SAME draft (title field still populated), i.e.
   // the draft is reload-safe, not stranded on a blank /blog/new.
   await page.reload();
   await skipOnboarding(page);
@@ -60,7 +60,7 @@ test("a saved draft gets its own URL, shows in Your Posts, and can be deleted", 
     timeout: 30000,
   });
 
-  // #650 — the draft appears in "Your posts" with a Draft badge.
+  // the draft appears in "Your posts" with a Draft badge.
   await page.goto("/blog/mine");
   await skipOnboarding(page);
   const row = page.locator(".blog-archive__item", { hasText: title });
@@ -77,7 +77,7 @@ test("a saved draft gets its own URL, shows in Your Posts, and can be deleted", 
   await page.getByRole("link", { name: "View post" }).click();
   await expect(page).toHaveURL(/\/blog\/[^/]+$/, { timeout: 30000 });
 
-  // #651 — delete behind a confirm, then routed back to "Your posts", post gone.
+  // delete behind a confirm, then routed back to "Your posts", post gone.
   await page.getByRole("button", { name: "Delete post" }).click();
   await page.getByRole("button", { name: "Delete post" }).click();
   await expect(page).toHaveURL(/\/blog\/mine$/, { timeout: 30000 });

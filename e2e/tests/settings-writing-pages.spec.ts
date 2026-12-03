@@ -6,8 +6,8 @@ import { mintSession, injectSession, apiCallFromPage } from "./helpers";
  * and render the correct state — the half that was only compile-checked when the
  * pages were built:
  *
- *   #653        /settings/writing-assistant — the author's session list (US-12.2.2)
- *   #654/#655   /settings/writing-corpus — import + per-chunk annotation, consent-gated
+ *   - /settings/writing-assistant — the author's session list
+ *   - /settings/writing-corpus — import + per-chunk annotation, consent-gated
  *
  * The data-flow underneath (list/delete a session; import + annotate a chunk) is
  * covered by backend tests (sessions_test 4/0; corpus_test 7/0 incl. the

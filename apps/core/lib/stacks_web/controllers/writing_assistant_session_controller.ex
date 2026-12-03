@@ -1,6 +1,6 @@
 defmodule StacksWeb.WritingAssistantSessionController do
   @moduledoc """
-  The author's own writing-assistant sessions (US-12.2.2): list + delete.
+  The author's own writing-assistant sessions: list + delete.
 
   Authenticated and owner-scoped, and deliberately NOT behind the
   `writing_assistant` ConsentCheck — a user who revoked consent must still be
