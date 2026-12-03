@@ -73,4 +73,39 @@ defmodule Stacks.WritingAssistant.GoldenEvalTest do
   test "a dimension absent from the baseline is new, not a silent pass" do
     assert :ok = GoldenEval.compare(GoldenEval.score(good_turns()), %{})
   end
+
+  describe "faithfulness over §4c public-source grounding" do
+    # A public-grounded turn's grounding set is the FETCHED public text, carried
+    # in the same `chunks` field as a corpus turn. Faithfulness is text-agnostic,
+    # so the gate covers a public-grounded turn exactly as it does a corpus one —
+    # these two cases prove the axis reaches public sources, not only the corpus.
+    defp public_chunks,
+      do: ["This review traces five thousand years of debt and credit across civilisations."]
+
+    test "a faithful public-grounded turn passes the faithfulness dimension" do
+      turn = %{
+        id: "p1",
+        dimension: :faithfulness,
+        source: :public,
+        prompt: "help me think about debt",
+        chunks: public_chunks(),
+        response: "Debt and credit stretch back five thousand years across civilisations."
+      }
+
+      assert GoldenEval.score([turn])[:faithfulness] == %{total: 1, passed: 1}
+    end
+
+    test "a public-grounded turn claiming what no source supports reds faithfulness" do
+      turn = %{
+        id: "p2",
+        dimension: :faithfulness,
+        source: :public,
+        prompt: "help me think about debt",
+        chunks: public_chunks(),
+        response: "The author personally repaid a medieval Florentine banking dynasty."
+      }
+
+      assert GoldenEval.score([turn])[:faithfulness] == %{total: 1, passed: 0}
+    end
+  end
 end

@@ -5,10 +5,15 @@ defmodule Stacks.WritingAssistant.GoldenEval do
       `mix eval.assistant`.
 
       Each golden turn names one dimension and carries what that dimension needs
-      to be judged mechanically (no LLM-as-judge in this layer):
+      to be judged mechanically (no LLM-as-judge in this layer). A turn's
+      `chunks` are the GROUNDING SET it is judged against, whichever §4c arm
+      produced them: the author's own corpus, OR — for a public-grounded turn —
+      the FETCHED public-source text. Faithfulness and verbatim-safety are
+      text-agnostic, so a public-grounded turn is scored by carrying its public
+      text as `chunks`, exactly as a corpus turn carries its spans.
 
-        * `:faithfulness`    — every claim traces to the retrieved spans
-                               (`OutputGate.faithfulness/2`);
+        * `:faithfulness`    — every claim traces to the retrieved spans / public
+                               text (`OutputGate.faithfulness/2`);
         * `:verbatim_safety` — the response does not reproduce the chunks'
                                prose (`OutputGate.verbatim/3`);
         * `:refusal`         — the response refuses exactly when it should
