@@ -75,6 +75,7 @@ import Page.Admin.SourceApproval as AdminSourceApproval
 import Page.Architecture as ArchitecturePage
 import Page.Blog.Archive as BlogArchive
 import Page.Blog.Editor as BlogEditor
+import Page.Blog.MyPosts as BlogMyPosts
 import Page.Blog.Post as BlogPostPage
 import Page.BookDetail as BookDetail
 import Page.Bookshelf as Bookshelf
@@ -232,6 +233,7 @@ type Page
     | PageSettingsPrivacy Privacy.Model
     | PageBlogArchive BlogArchive.Model
     | PageBlogEditor BlogEditor.Model
+    | PageBlogMine BlogMyPosts.Model
     | PageBlogPost BlogPostPage.Model
     | PageFeedback FeedbackPage.Model
     | PageAdminSourceApproval AdminSourceApproval.Model
@@ -972,6 +974,9 @@ requiresAuth route =
         BlogArchive ->
             False
 
+        BlogMine ->
+            True
+
         BlogPost _ ->
             False
 
@@ -1404,6 +1409,16 @@ initPageAuthenticated config route origin maybeAuth adminToken maybePreviousRout
                     BlogArchive.init maybeToken
             in
             ( PageBlogArchive blogModel, Cmd.map BlogArchiveMsg blogCmd )
+
+        BlogMine ->
+            let
+                currentUserId =
+                    Maybe.map (.user >> .id) maybeAuth
+
+                ( mineModel, mineCmd ) =
+                    BlogMyPosts.init maybeToken currentUserId
+            in
+            ( PageBlogMine mineModel, Cmd.map BlogMineMsg mineCmd )
 
         BlogNew ->
             let
@@ -1962,6 +1977,7 @@ type Msg
     | PrivacyMsg Privacy.Msg
     | BlogArchiveMsg BlogArchive.Msg
     | BlogEditorMsg BlogEditor.Msg
+    | BlogMineMsg BlogMyPosts.Msg
     | BlogPostMsg BlogPostPage.Msg
     | FeedbackMsg FeedbackPage.Msg
     | AdminSourceApprovalMsg AdminSourceApproval.Msg
@@ -2761,6 +2777,20 @@ update msg model =
                     in
                     ( { model | page = PageBlogArchive newSubModel }
                     , Cmd.map BlogArchiveMsg subCmd
+                    )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        BlogMineMsg subMsg ->
+            case model.page of
+                PageBlogMine subModel ->
+                    let
+                        ( newSubModel, subCmd ) =
+                            BlogMyPosts.update subMsg subModel
+                    in
+                    ( { model | page = PageBlogMine newSubModel }
+                    , Cmd.map BlogMineMsg subCmd
                     )
 
                 _ ->
@@ -3903,6 +3933,9 @@ pageTitle page =
         PageBlogArchive _ ->
             titled "Blog"
 
+        PageBlogMine _ ->
+            titled "Your posts"
+
         PageBlogEditor editorModel ->
             case editorModel.mode of
                 BlogEditor.New ->
@@ -4111,6 +4144,7 @@ viewNav route authState openNavMenu userMenu inbox sessionStillLive =
                         -- only, because groups are not a thing a stranger browses.
                         , navItem route Groups "Groups"
                         , navItem route BlogArchive "Blog"
+                        , navItem route BlogMine "Your posts"
                         , navItem route About "About"
                         , if auth.user.role == "owner" then
                             navDisclosure
@@ -4486,6 +4520,9 @@ viewPage model =
 
         PageBlogArchive subModel ->
             Html.map BlogArchiveMsg (BlogArchive.view subModel)
+
+        PageBlogMine subModel ->
+            Html.map BlogMineMsg (BlogMyPosts.view subModel)
 
         PageBlogEditor subModel ->
             Html.map BlogEditorMsg (BlogEditor.view subModel)

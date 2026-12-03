@@ -61,6 +61,7 @@ type Route
     | BlogNew
     | BlogEdit String
     | BlogPost String
+    | BlogMine
     | Feedback
     | AdminSourceApproval
     | AdminInvites
@@ -116,6 +117,7 @@ parser =
         , Parser.map SettingsPrivacy (s "settings" </> s "privacy")
         , Parser.map BlogNew (s "blog" </> s "new")
         , Parser.map BlogEdit (s "blog" </> string </> s "edit")
+        , Parser.map BlogMine (s "blog" </> s "mine")
         , Parser.map BlogPost (s "blog" </> string)
         , Parser.map BlogArchive (s "blog")
         , Parser.map Feedback (s "feedback")
@@ -247,6 +249,9 @@ toPath route =
 
         BlogPost postId ->
             "/blog/" ++ postId
+
+        BlogMine ->
+            "/blog/mine"
 
         Feedback ->
             "/feedback"
@@ -437,6 +442,9 @@ toPattern route =
 
         BlogNew ->
             toPath BlogNew
+
+        BlogMine ->
+            toPath BlogMine
 
         Feedback ->
             toPath Feedback

@@ -115,6 +115,7 @@ module Api exposing
     , authed
     , authorEventDecoder
     , authorEventsDecoder
+    , authorPostsRequest
     , awaitingConfirmationCount
     , blockRequest
     , blockResponseToResult
@@ -4183,6 +4184,21 @@ getBlogPostsRequest maybeCursor =
                 |> Maybe.map List.singleton
                 |> Maybe.withDefault []
             )
+    , body = NoBody
+    }
+
+
+{-| `GET /api/blog/posts?user_id=<uid>` — one author's posts. Sent with the
+caller's session so the server's owner branch (`Blog.list_user_posts`) returns
+the owner's DRAFTS too, not only their published posts.
+-}
+authorPostsRequest : String -> RequestSpec
+authorPostsRequest userId =
+    { method = "GET"
+    , url =
+        Api.Url.path
+            [ "api", "blog", "posts" ]
+            [ Url.Builder.string "user_id" userId ]
     , body = NoBody
     }
 

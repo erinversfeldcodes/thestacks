@@ -6637,6 +6637,18 @@ h4 {
     border-bottom: 1px solid var(--border);
 }
 
+/* A plain marker on an unpublished post in the author's own "Your posts" list —
+   distinct from the visibility badge a published post carries. */
+.blog-archive__draft-badge {
+    display: inline-block;
+    padding: 0.1rem var(--space-2);
+    font-family: var(--font-body);
+    font-size: var(--size-xs);
+    color: var(--warning);
+    border: 1px solid var(--warning);
+    border-radius: var(--radius-sm);
+}
+
 /* The paging affordance for the discovery feed. Centred and set apart from the
    list, because it is the end of the page rather than another entry in it. */
 .blog-archive__load-more {
