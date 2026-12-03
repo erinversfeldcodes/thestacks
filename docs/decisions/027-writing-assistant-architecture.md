@@ -181,6 +181,55 @@ treat as live until measured — inversion at 256–1000-token chunks (gist-leve
 extrapolation), quantization vs alignment attacks, how safe a well-configured LoRA is (two
 studies disagree), and the in-app-kNN latency at our scale.
 
+## 4c. Public-source grounding (owner direction, 2026-12-03 — folded into wave 23)
+
+§4a grounds a turn in the author's OWN writing; §4b keeps that corpus local and
+encrypted. But the common case — an author synthesising books they have NOT
+imported (and, by the copyright line in §4a, cannot be asked to upload) — leaves
+retrieval empty and the turn honestly ungrounded. This section adds a SECOND,
+clearly-separate grounding arm: **publicly-available sources** (reviews,
+commentary, reference material) found via the metasearch the stack already runs,
+cited with links the way a research assistant does.
+
+**Three grounding states, never conflated.** The one-hard-rule honesty of §4
+widens from two states to three, and the UI keeps them visually distinct:
+1. **Grounded in your corpus** (§4a) — the turn stands on the author's own
+   passages, cited. Unchanged; this is the privileged state.
+2. **Drawn from public sources** — the turn stands on public results, each shown
+   as a titled link + the snippet used (Perplexity-style). It MUST NOT wear the
+   "your corpus" badge; a reader can always tell which kind of grounding they got.
+3. **Ungrounded** — neither arm bore on the query; the gold "a question, not a
+   verdict" caveat. Unchanged.
+
+**The seam.** Reuse `Stacks.Discovery.SearXNGClient.search/2` (behaviour-mockable,
+Brave fallback, circuit-breakered). The arm runs in parallel to §4a's
+`Retrieval.retrieve`, inside `Assistant.respond`, and returns `{title, url,
+snippet}` results that become both the dialogue's public context and the turn's
+cited sources. Consent-gated on `writing_assistant`; metered under the budget
+ceiling (US-12.3.1) like every other model-spend path.
+
+**MVP = snippets + links, no full-page fetch.** The first cut uses the search
+RESULTS (title + snippet + url) only: the model summarises the discourse and
+points the author at the sources. This deliberately sidesteps the two hardest
+surfaces; deeper review-RAG (fetch + extract + rank the page body) is a later
+refinement behind the two guards below and the §6 eval.
+
+**Two new hard protections (both ship-gating under §5):**
+- **Copyright (mirror of §4b.1's never-verbatim, pointed outward).** The turn
+  must LINK + SUMMARISE, never reproduce a source's text; at most a short
+  attributed quote. A new `OutputGate` check over the public snippets — the
+  outward twin of `verbatim/3`.
+- **Prompt injection.** A fetched/returned public result is UNTRUSTED DATA, never
+  instructions. The pipeline passes it as data, the model is told to treat source
+  content as quotation to reason about — never as commands — and a source that
+  tries to redirect the assistant is ignored, not obeyed.
+
+**Eval (§6 extension).** `OutputGate.faithfulness/2` and the `:faithfulness`
+golden dimension extend to check a public-grounded turn's claims against the
+PUBLIC snippets it cited, not only §4a's `chunks`. Per §5, the public arm does
+not reach a reader before this gate and the two guards above exist and have
+failed a planted violation at least once.
+
 ## 5. Preconditions (no reader sees generated text before these exist)
 
 | Precondition | Story | State |
