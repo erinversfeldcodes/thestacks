@@ -10,6 +10,7 @@ module Api exposing
     , AdminSession
     , AdminSource
     , AdminSourcesResponse
+    , AssistantSession
     , AssociationVerdict(..)
     , AuditLogEntry
     , AuditLogResponse
@@ -109,6 +110,7 @@ module Api exposing
     , adminSourcesResponseDecoder
     , adminVerifyMfaRequest
     , approveSourceRequest
+    , assistantSessionsDecoder
     , associationVerdictRequest
     , auditLogResponseDecoder
     , authResponseDecoder
@@ -145,6 +147,7 @@ module Api exposing
     , credentials
     , decodeUploadInit
     , deleteAccountRequest
+    , deleteAssistantSessionRequest
     , deleteBlogPostRequest
     , deleteCommentRequest
     , deleteShelfRequest
@@ -153,6 +156,7 @@ module Api exposing
     , foldProgress
     , forgotPasswordRequest
     , getAccountRequest
+    , getAssistantSessionsRequest
     , getAuditLogRequest
     , getAuthorEventsRequest
     , getBlogPostsRequest
@@ -2992,6 +2996,62 @@ getAuditLogRequest : RequestSpec
 getAuditLogRequest =
     { method = "GET"
     , url = Api.Url.path [ "api", "settings", "audit-log" ] [ Url.Builder.string "page" "1" ]
+    , body = NoBody
+    }
+
+
+{-| A single writing-assistant session as shown on the sessions page.
+
+The server sends only the session's metadata — when it began, what it was
+about, which model answered, and how many pieces of feedback the reader left.
+No prompt or response text is ever included, so none is decoded here.
+
+-}
+type alias AssistantSession =
+    { id : String
+    , startedAt : String
+    , topic : Maybe String
+    , model : Maybe String
+    , feedbackCount : Int
+    }
+
+
+assistantSessionDecoder : Decoder AssistantSession
+assistantSessionDecoder =
+    Decode.map5 AssistantSession
+        (Decode.field "id" Decode.string)
+        (Decode.field "started_at" Decode.string)
+        (Decode.field "topic" (Decode.nullable Decode.string))
+        (Decode.field "model" (Decode.nullable Decode.string))
+        (Decode.field "feedback_count" Decode.int)
+
+
+{-| Decodes `GET /api/writing-assistant/sessions` — the reader's own sessions,
+newest first, under the `sessions` key.
+-}
+assistantSessionsDecoder : Decoder (List AssistantSession)
+assistantSessionsDecoder =
+    Decode.field "sessions" (Decode.list assistantSessionDecoder)
+
+
+{-| `GET /api/writing-assistant/sessions` — the reader's own sessions, as data.
+Sent through `Effect.authed`, so the expired-session obligation travels with it.
+-}
+getAssistantSessionsRequest : RequestSpec
+getAssistantSessionsRequest =
+    { method = "GET"
+    , url = Api.Url.path [ "api", "writing-assistant", "sessions" ] []
+    , body = NoBody
+    }
+
+
+{-| `DELETE /api/writing-assistant/sessions/:id` — remove one of the reader's
+own sessions. Owner-scoped on the server; sent with the caller's session.
+-}
+deleteAssistantSessionRequest : String -> RequestSpec
+deleteAssistantSessionRequest id =
+    { method = "DELETE"
+    , url = Api.Url.path [ "api", "writing-assistant", "sessions", id ] []
     , body = NoBody
     }
 

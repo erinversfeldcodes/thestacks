@@ -43,6 +43,7 @@ type Route
     | SettingsPassword
     | SettingsNotifications
     | SettingsAuditLog
+    | SettingsWritingAssistant
     | Insights
     | CostTransparency
     | Metrics
@@ -100,6 +101,7 @@ parser =
         , -- Consent folded into Privacy: the legacy path resolves
           Parser.map SettingsPrivacy (s "settings" </> s "consent")
         , Parser.map SettingsAuditLog (s "settings" </> s "audit-log")
+        , Parser.map SettingsWritingAssistant (s "settings" </> s "writing-assistant")
         , Parser.map Insights (s "me" </> s "insights")
         , Parser.map SettingsProfile (s "settings")
         , Parser.map CostTransparency (s "costs")
@@ -195,6 +197,9 @@ toPath route =
 
         SettingsAuditLog ->
             "/settings/audit-log"
+
+        SettingsWritingAssistant ->
+            "/settings/writing-assistant"
 
         Insights ->
             "/me/insights"
@@ -398,6 +403,9 @@ toPattern route =
         SettingsAuditLog ->
             toPath SettingsAuditLog
 
+        SettingsWritingAssistant ->
+            toPath SettingsWritingAssistant
+
         Insights ->
             toPath Insights
 
@@ -493,6 +501,9 @@ isSettingsRoute route =
             True
 
         SettingsAuditLog ->
+            True
+
+        SettingsWritingAssistant ->
             True
 
         Insights ->

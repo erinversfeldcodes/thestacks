@@ -75,6 +75,7 @@ navGroups =
     , { heading = "Your data"
       , items =
             [ item SettingsAuditLog "Audit Log"
+            , item SettingsWritingAssistant "Writing assistant"
             , item Insights "Your Data Insights"
             ]
       }

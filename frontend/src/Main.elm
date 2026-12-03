@@ -107,6 +107,7 @@ import Page.Settings.Notifications as Notifications
 import Page.Settings.Password as Password
 import Page.Settings.Privacy as Privacy
 import Page.Settings.Profile as Profile
+import Page.Settings.WritingAssistant as WritingAssistantSettings
 import Page.Upload as Upload
 import Process
 import Task
@@ -214,6 +215,7 @@ type Page
     | PageImport ImportPage.Model
     | PageSearch Search.Model
     | PageSettingsAuditLog AuditLog.Model
+    | PageSettingsWritingAssistant WritingAssistantSettings.Model
     | PageInsights Insights.Model
     | PageSettingsProfile Profile.Model
     | PageSettingsPassword Password.Model
@@ -1295,6 +1297,13 @@ initPageAuthenticated config route origin maybeAuth adminToken maybePreviousRout
             in
             ( PageSettingsAuditLog model, Cmd.map AuditLogMsg cmd )
 
+        SettingsWritingAssistant ->
+            let
+                ( model, cmd ) =
+                    WritingAssistantSettings.init maybeToken
+            in
+            ( PageSettingsWritingAssistant model, Cmd.map WritingAssistantMsg cmd )
+
         Insights ->
             let
                 ( model, cmd ) =
@@ -1962,6 +1971,7 @@ type Msg
     | ImportPageMsg ImportPage.Msg
     | SearchMsg Search.Msg
     | AuditLogMsg AuditLog.Msg
+    | WritingAssistantMsg WritingAssistantSettings.Msg
     | InsightsMsg Insights.Msg
     | ProfileMsg Profile.Msg
     | PasswordMsg Password.Msg
@@ -2434,6 +2444,25 @@ update msg model =
                             )
 
                         AuditLog.SessionExpired ->
+                            handleSessionExpiry model
+
+                _ ->
+                    ( model, Cmd.none )
+
+        WritingAssistantMsg subMsg ->
+            case model.page of
+                PageSettingsWritingAssistant subModel ->
+                    let
+                        ( newSubModel, subCmd, outMsg ) =
+                            WritingAssistantSettings.update subMsg subModel
+                    in
+                    case outMsg of
+                        WritingAssistantSettings.NoOut ->
+                            ( { model | page = PageSettingsWritingAssistant newSubModel }
+                            , Cmd.map WritingAssistantMsg subCmd
+                            )
+
+                        WritingAssistantSettings.SessionExpired ->
                             handleSessionExpiry model
 
                 _ ->
@@ -3895,6 +3924,9 @@ pageTitle page =
         PageSettingsAuditLog _ ->
             titled "Audit Log"
 
+        PageSettingsWritingAssistant _ ->
+            titled "Writing assistant"
+
         PageInsights _ ->
             titled "What Your Data Reveals"
 
@@ -4477,6 +4509,10 @@ viewPage model =
         PageSettingsAuditLog subModel ->
             viewSettingsHub model.route
                 (Html.map AuditLogMsg (AuditLog.view subModel))
+
+        PageSettingsWritingAssistant subModel ->
+            viewSettingsHub model.route
+                (Html.map WritingAssistantMsg (WritingAssistantSettings.view subModel))
 
         PageInsights subModel ->
             viewSettingsHub model.route

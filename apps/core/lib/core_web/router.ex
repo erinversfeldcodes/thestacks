@@ -158,6 +158,11 @@ defmodule CoreWeb.Router do
   scope "/api", StacksWeb do
     pipe_through [:api, :authenticated]
     get "/listings/mine", ListingController, :mine
+    # The author's own writing-assistant sessions (US-12.2.2). NOT consent-gated:
+    # a user who revoked `writing_assistant` consent must still manage/delete the
+    # residue. Owner-scoped in the controller; the list carries no corpus text.
+    get "/writing-assistant/sessions", WritingAssistantSessionController, :index
+    delete "/writing-assistant/sessions/:id", WritingAssistantSessionController, :delete
   end
 
   scope "/api", StacksWeb do
