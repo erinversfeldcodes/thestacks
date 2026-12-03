@@ -2,6 +2,7 @@ module Page.Blog.MyPosts exposing
     ( Model
     , Msg
     , init
+    , initWithEffect
     , update
     , view
     )

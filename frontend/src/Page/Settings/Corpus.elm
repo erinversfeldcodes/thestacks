@@ -1,9 +1,11 @@
 module Page.Settings.Corpus exposing
     ( Model
-    , Msg
+    , Msg(..)
     , OutMsg(..)
     , init
+    , initWithEffect
     , update
+    , updateWithEffect
     , view
     )
 
@@ -153,22 +155,35 @@ worksEffect token =
 
 update : Msg -> Model -> ( Model, Cmd Msg, OutMsg )
 update msg model =
+    let
+        ( newModel, effect, out ) =
+            updateWithEffect msg model
+    in
+    ( newModel, Effect.perform effect, out )
+
+
+{-| `update` with its requests as DATA rather than performed `Cmd`s, so a
+`ProgramTest` can drive an import or a chunk save and read the plan it would
+send. `update` is this composed with `Effect.perform`; nothing else performs.
+-}
+updateWithEffect : Msg -> Model -> ( Model, Effect Msg, OutMsg )
+updateWithEffect msg model =
     case msg of
         SessionExpiryDetected ->
-            ( model, Cmd.none, SessionExpired )
+            ( model, Effect.none, SessionExpired )
 
         WorksReceived (Ok works) ->
-            ( { model | works = Success works, consentMissing = False }, Cmd.none, NoOut )
+            ( { model | works = Success works, consentMissing = False }, Effect.none, NoOut )
 
         WorksReceived (Err err) ->
             if isConsentError err then
-                ( { model | consentMissing = True, works = NotAsked }, Cmd.none, NoOut )
+                ( { model | consentMissing = True, works = NotAsked }, Effect.none, NoOut )
 
             else
-                ( { model | works = Failure err }, Cmd.none, NoOut )
+                ( { model | works = Failure err }, Effect.none, NoOut )
 
         ChooseFile ->
-            ( model, Select.file acceptedMimes GotFile, NoOut )
+            ( model, Effect.Custom (Select.file acceptedMimes GotFile), NoOut )
 
         GotFile file ->
             ( { model
@@ -181,7 +196,7 @@ update msg model =
                         }
                 , importing = NotAsked
               }
-            , Task.perform GotFileUrl (File.toUrl file)
+            , Effect.Custom (Task.perform GotFileUrl (File.toUrl file))
             , NoOut
             )
 
@@ -189,23 +204,23 @@ update msg model =
             case model.picked of
                 Just picked ->
                     ( { model | picked = Just { picked | content = Just (base64Of dataUrl) } }
-                    , Cmd.none
+                    , Effect.none
                     , NoOut
                     )
 
                 Nothing ->
-                    ( model, Cmd.none, NoOut )
+                    ( model, Effect.none, NoOut )
 
         TitleChanged title ->
             case model.picked of
                 Just picked ->
-                    ( { model | picked = Just { picked | title = title } }, Cmd.none, NoOut )
+                    ( { model | picked = Just { picked | title = title } }, Effect.none, NoOut )
 
                 Nothing ->
-                    ( model, Cmd.none, NoOut )
+                    ( model, Effect.none, NoOut )
 
         ClearPicked ->
-            ( { model | picked = Nothing, importing = NotAsked }, Cmd.none, NoOut )
+            ( { model | picked = Nothing, importing = NotAsked }, Effect.none, NoOut )
 
         SubmitImport ->
             case ( model.picked, model.token ) of
@@ -213,79 +228,75 @@ update msg model =
                     case ( picked.format, picked.content ) of
                         ( Just format, Just content ) ->
                             ( { model | importing = Loading }
-                            , Effect.perform
-                                (Effect.authed
-                                    (Api.importWritingRequest
-                                        { title = picked.title, format = format, content = content }
-                                    )
-                                    token
-                                    { onExpired = SessionExpiryDetected
-                                    , onResponse = Api.resolveWhatever >> ImportCompleted
-                                    }
+                            , Effect.authed
+                                (Api.importWritingRequest
+                                    { title = picked.title, format = format, content = content }
                                 )
+                                token
+                                { onExpired = SessionExpiryDetected
+                                , onResponse = Api.resolveWhatever >> ImportCompleted
+                                }
                             , NoOut
                             )
 
                         _ ->
-                            ( model, Cmd.none, NoOut )
+                            ( model, Effect.none, NoOut )
 
                 _ ->
-                    ( model, Cmd.none, NoOut )
+                    ( model, Effect.none, NoOut )
 
         ImportCompleted (Ok ()) ->
             case model.token of
                 Just token ->
                     ( { model | importing = Success (), picked = Nothing, works = Loading }
-                    , Effect.perform (worksEffect token)
+                    , worksEffect token
                     , NoOut
                     )
 
                 Nothing ->
-                    ( { model | importing = Success (), picked = Nothing }, Cmd.none, NoOut )
+                    ( { model | importing = Success (), picked = Nothing }, Effect.none, NoOut )
 
         ImportCompleted (Err err) ->
             if isConsentError err then
-                ( { model | consentMissing = True, importing = NotAsked }, Cmd.none, NoOut )
+                ( { model | consentMissing = True, importing = NotAsked }, Effect.none, NoOut )
 
             else
-                ( { model | importing = Failure err }, Cmd.none, NoOut )
+                ( { model | importing = Failure err }, Effect.none, NoOut )
 
         ToggleWork workId ->
             if model.expanded == Just workId then
-                ( { model | expanded = Nothing }, Cmd.none, NoOut )
+                ( { model | expanded = Nothing }, Effect.none, NoOut )
 
             else
                 case model.token of
                     Just token ->
                         ( { model | expanded = Just workId, chunks = Loading }
-                        , Effect.perform
-                            (Effect.authed (Api.getCorpusChunksRequest workId)
-                                token
-                                { onExpired = SessionExpiryDetected
-                                , onResponse = Api.resolveJson Api.corpusChunksDecoder >> ChunksReceived
-                                }
-                            )
+                        , Effect.authed (Api.getCorpusChunksRequest workId)
+                            token
+                            { onExpired = SessionExpiryDetected
+                            , onResponse = Api.resolveJson Api.corpusChunksDecoder >> ChunksReceived
+                            }
                         , NoOut
                         )
 
                     Nothing ->
-                        ( { model | expanded = Just workId }, Cmd.none, NoOut )
+                        ( { model | expanded = Just workId }, Effect.none, NoOut )
 
         ChunksReceived (Ok chunks) ->
-            ( { model | chunks = Success chunks, edits = seedEdits chunks }, Cmd.none, NoOut )
+            ( { model | chunks = Success chunks, edits = seedEdits chunks }, Effect.none, NoOut )
 
         ChunksReceived (Err err) ->
-            ( { model | chunks = Failure err }, Cmd.none, NoOut )
+            ( { model | chunks = Failure err }, Effect.none, NoOut )
 
         TagsChanged id newValue ->
             ( { model | edits = updateEdit id (\e -> { e | tagsText = newValue }) model.edits }
-            , Cmd.none
+            , Effect.none
             , NoOut
             )
 
         NoteChanged id newValue ->
             ( { model | edits = updateEdit id (\e -> { e | note = newValue }) model.edits }
-            , Cmd.none
+            , Effect.none
             , NoOut
             )
 
@@ -297,40 +308,38 @@ update msg model =
             saveWith id model
 
         AnnotationSaved id (Ok ()) ->
-            ( { model | saving = Dict.insert id (Success ()) model.saving }, Cmd.none, NoOut )
+            ( { model | saving = Dict.insert id (Success ()) model.saving }, Effect.none, NoOut )
 
         AnnotationSaved id (Err err) ->
-            ( { model | saving = Dict.insert id (Failure err) model.saving }, Cmd.none, NoOut )
+            ( { model | saving = Dict.insert id (Failure err) model.saving }, Effect.none, NoOut )
 
 
 {-| Post the full annotation for one chunk and mark it as saving. Shared by the
 explicit Save button and the do-not-retrieve toggle — both send all four fields,
 because the endpoint replaces the annotation wholesale.
 -}
-saveWith : String -> Model -> ( Model, Cmd Msg, OutMsg )
+saveWith : String -> Model -> ( Model, Effect Msg, OutMsg )
 saveWith id model =
     case ( model.token, Dict.get id model.edits ) of
         ( Just token, Just edit ) ->
             ( { model | saving = Dict.insert id Loading model.saving }
-            , Effect.perform
-                (Effect.authed
-                    (Api.annotateChunkRequest id
-                        { tags = parseTags edit.tagsText
-                        , exemplarQuality = edit.exemplarQuality
-                        , doNotRetrieve = edit.doNotRetrieve
-                        , note = noteValue edit.note
-                        }
-                    )
-                    token
-                    { onExpired = SessionExpiryDetected
-                    , onResponse = Api.resolveWhatever >> AnnotationSaved id
+            , Effect.authed
+                (Api.annotateChunkRequest id
+                    { tags = parseTags edit.tagsText
+                    , exemplarQuality = edit.exemplarQuality
+                    , doNotRetrieve = edit.doNotRetrieve
+                    , note = noteValue edit.note
                     }
                 )
+                token
+                { onExpired = SessionExpiryDetected
+                , onResponse = Api.resolveWhatever >> AnnotationSaved id
+                }
             , NoOut
             )
 
         _ ->
-            ( model, Cmd.none, NoOut )
+            ( model, Effect.none, NoOut )
 
 
 isConsentError : Http.Error -> Bool

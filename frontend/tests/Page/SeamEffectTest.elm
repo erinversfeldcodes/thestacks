@@ -17,11 +17,15 @@ would credit progress no test can use.
 
 import Api
 import Api.Url
+import Dict
 import Effect
 import Expect
+import Page.Blog.MyPosts as MyPosts
 import Page.Catalogue as Catalogue
 import Page.Feedback as Feedback
+import Page.Settings.Corpus as Corpus
 import Page.Settings.Profile as Profile
+import Page.Settings.WritingAssistant as WritingAssistant
 import Test exposing (Test, describe, test)
 import TestHelpers
 import Types.RemoteData exposing (RemoteData(..))
@@ -142,5 +146,57 @@ suite =
                         |> plansIn
                         |> List.isEmpty
                         |> Expect.equal False
+            ]
+        , describe "Page.Settings.WritingAssistant"
+            [ test "opening the page asks for the reader's own sessions" <|
+                \() ->
+                    WritingAssistant.initWithEffect (Just (TestHelpers.creds "tok"))
+                        |> Tuple.second
+                        |> plansIn
+                        |> List.map (\spec -> ( spec.method, Api.Url.toString spec.url ))
+                        |> Expect.equal [ ( "GET", "/api/writing-assistant/sessions" ) ]
+            , test "deleting a session sends one DELETE, through the seam" <|
+                \() ->
+                    let
+                        model =
+                            { sessions = Loading
+                            , deleting = Dict.empty
+                            , confirming = Nothing
+                            , token = Just (TestHelpers.creds "tok")
+                            }
+
+                        ( _, effect, _ ) =
+                            WritingAssistant.updateWithEffect
+                                (WritingAssistant.DeleteSession "s-1")
+                                model
+                    in
+                    plansIn effect
+                        |> List.map (\spec -> ( spec.method, Api.Url.toString spec.url ))
+                        |> Expect.equal [ ( "DELETE", "/api/writing-assistant/sessions/s-1" ) ]
+            ]
+        , describe "Page.Blog.MyPosts"
+            [ test "opening my posts asks for the owner-scoped author feed" <|
+                \() ->
+                    MyPosts.initWithEffect
+                        (Just (TestHelpers.creds "tok"))
+                        (Just "user-1")
+                        |> Tuple.second
+                        |> plansIn
+                        |> List.map (\spec -> ( spec.method, Api.Url.toString spec.url ))
+                        |> Expect.equal [ ( "GET", "/api/blog/posts?user_id=user-1" ) ]
+            ]
+        , describe "Page.Settings.Corpus"
+            [ test "expanding a work asks for its chunks, through the seam" <|
+                \() ->
+                    let
+                        ( model, _ ) =
+                            Corpus.initWithEffect (Just (TestHelpers.creds "tok"))
+
+                        ( _, effect, _ ) =
+                            Corpus.updateWithEffect (Corpus.ToggleWork "work-1") model
+                    in
+                    plansIn effect
+                        |> List.map (\spec -> ( spec.method, Api.Url.toString spec.url ))
+                        |> Expect.equal [ ( "GET", "/api/writing/works/work-1/chunks" ) ]
             ]
         ]

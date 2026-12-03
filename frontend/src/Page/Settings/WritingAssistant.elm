@@ -1,9 +1,11 @@
 module Page.Settings.WritingAssistant exposing
     ( Model
-    , Msg
+    , Msg(..)
     , OutMsg(..)
     , init
+    , initWithEffect
     , update
+    , updateWithEffect
     , view
     )
 
@@ -90,23 +92,36 @@ initWithEffect maybeToken =
 
 update : Msg -> Model -> ( Model, Cmd Msg, OutMsg )
 update msg model =
+    let
+        ( newModel, effect, out ) =
+            updateWithEffect msg model
+    in
+    ( newModel, Effect.perform effect, out )
+
+
+{-| `update` with its requests as DATA rather than performed `Cmd`s, so a
+`ProgramTest` can drive a delete and read the plan it would send. `update` is
+this composed with `Effect.perform`; nothing else performs.
+-}
+updateWithEffect : Msg -> Model -> ( Model, Effect Msg, OutMsg )
+updateWithEffect msg model =
     case msg of
         SessionExpiryDetected ->
-            ( model, Cmd.none, SessionExpired )
+            ( model, Effect.none, SessionExpired )
 
         SessionsReceived result ->
             case result of
                 Ok sessions ->
-                    ( { model | sessions = Success sessions }, Cmd.none, NoOut )
+                    ( { model | sessions = Success sessions }, Effect.none, NoOut )
 
                 Err err ->
-                    ( { model | sessions = Failure err }, Cmd.none, NoOut )
+                    ( { model | sessions = Failure err }, Effect.none, NoOut )
 
         RequestDelete id ->
-            ( { model | confirming = Just id }, Cmd.none, NoOut )
+            ( { model | confirming = Just id }, Effect.none, NoOut )
 
         CancelDelete ->
-            ( { model | confirming = Nothing }, Cmd.none, NoOut )
+            ( { model | confirming = Nothing }, Effect.none, NoOut )
 
         DeleteSession id ->
             case model.token of
@@ -115,18 +130,16 @@ update msg model =
                         | confirming = Nothing
                         , deleting = Dict.insert id Loading model.deleting
                       }
-                    , Effect.perform
-                        (Effect.authed (Api.deleteAssistantSessionRequest id)
-                            token
-                            { onExpired = SessionExpiryDetected
-                            , onResponse = Api.resolveWhatever >> SessionDeleted id
-                            }
-                        )
+                    , Effect.authed (Api.deleteAssistantSessionRequest id)
+                        token
+                        { onExpired = SessionExpiryDetected
+                        , onResponse = Api.resolveWhatever >> SessionDeleted id
+                        }
                     , NoOut
                     )
 
                 Nothing ->
-                    ( model, Cmd.none, NoOut )
+                    ( model, Effect.none, NoOut )
 
         SessionDeleted id result ->
             case result of
@@ -135,13 +148,13 @@ update msg model =
                         | sessions = removeSession id model.sessions
                         , deleting = Dict.remove id model.deleting
                       }
-                    , Cmd.none
+                    , Effect.none
                     , NoOut
                     )
 
                 Err err ->
                     ( { model | deleting = Dict.insert id (Failure err) model.deleting }
-                    , Cmd.none
+                    , Effect.none
                     , NoOut
                     )
 

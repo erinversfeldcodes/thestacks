@@ -51,7 +51,12 @@ EXPECTED_POPULATION=45
 # ⚖️ 93 → 94 on 2026-12-02: the blog editor's per-turn writing-assistant feedback
 # (thumbs up/down) POSTs through `Effect.perform` — one genuine new authenticated-
 # write site, same shape as the nudge bump above.
-MAX_TOTAL_SITES=102
+# ⚖️ 94 → 99 on 2026-12-03: the three wave-23 writing-assistant management pages
+# (Blog/MyPosts, Settings/WritingAssistant, Settings/Corpus) landed and were then
+# converted onto the effect seam — their authenticated reads/writes now sit in
+# thin `init`/`update` wrappers rather than performing in place, so these are
+# conserved wrapper sites, not new ungoverned ones.
+MAX_TOTAL_SITES=99
 
 mode="${1:-}"
 
