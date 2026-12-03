@@ -96,6 +96,7 @@ config :core, :scraper_client, Stacks.Enrichment.MockScraperClient
 config :core, :scraper_hmac_secret, "test-scraper-hmac-secret"
 config :core, :brave_client, Stacks.Discovery.MockBraveClient
 config :core, :searxng_client, Stacks.Discovery.MockSearxngClient
+config :core, :public_source_fetcher, Stacks.WritingAssistant.MockFetcher
 config :core, :together_client, Stacks.AI.MockTogetherClient
 config :core, :dialogue_client, Stacks.AI.MockDialogueClient
 config :core, :rss_fetcher, Stacks.Enrichment.MockRssFetcher

@@ -183,6 +183,7 @@ config :core, :together_client, Stacks.AI.TogetherClient
 config :core, :dialogue_client, Stacks.AI.TogetherClient
 config :core, :dialogue_service_url, "http://localhost:8000"
 config :core, :searxng_client, Stacks.Discovery.SearxngClient
+config :core, :public_source_fetcher, Stacks.WritingAssistant.PublicSources.ReqFetcher
 config :core, :searxng_url, "http://localhost:8888"
 config :core, :dbt_runner, Stacks.Workers.DbtRunner
 config :core, :transparency_prometheus_client, Stacks.Transparency.Prometheus

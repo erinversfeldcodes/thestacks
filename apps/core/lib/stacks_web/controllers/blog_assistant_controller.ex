@@ -104,9 +104,22 @@ defmodule StacksWeb.BlogAssistantController do
       "response" => result.response,
       "spans" => result.spans,
       "refused" => result[:refused],
-      "grounded" => result[:grounded]
+      "grounded" => result[:grounded],
+      # §4c: which arm grounded the turn (`corpus` / `public` / `none`) and, for a
+      # public-grounded turn, the cited sources (title + link + search snippet —
+      # never the fetched body) the UI renders Perplexity-style.
+      "grounded_source" => result[:grounded_source],
+      "public_sources" => public_sources_json(result[:public_sources])
     }
   end
+
+  defp public_sources_json(sources) when is_list(sources) do
+    Enum.map(sources, fn s ->
+      %{"title" => s.title, "url" => s.url, "snippet" => s.snippet}
+    end)
+  end
+
+  defp public_sources_json(_), do: []
 
   defp sse(conn, event, data) do
     {:ok, conn} = chunk(conn, "event: #{event}\ndata: #{Jason.encode!(data)}\n\n")

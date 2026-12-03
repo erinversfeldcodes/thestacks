@@ -18,7 +18,9 @@ defmodule Stacks.WritingAssistant.AssistantTest do
   import Stacks.Factory
 
   alias Core.Repo
-  alias Stacks.WritingAssistant.{Assistant, Embedding, RetrievalLog, TurnLog}
+  alias Stacks.AI.MockDialogueClient
+  alias Stacks.Discovery.MockSearxngClient
+  alias Stacks.WritingAssistant.{Assistant, Embedding, MockFetcher, RetrievalLog, TurnLog}
 
   # The seeded chunk's vector matches the mock /embed query vector (all 0.5), so
   # retrieval returns it as the nearest neighbour.
@@ -157,5 +159,103 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     # And it was logged like any turn — respond/3's log_turn ran on the nudge path.
     turn = Repo.get_by(TurnLog, user_id: user.id)
     assert turn.outcome in TurnLog.outcomes()
+  end
+
+  # A review passage long enough to clear both the min-text floor and the
+  # hard verbatim-run threshold, used as the fetched public source.
+  @public_passage "This sweeping review calls the book a landmark study of debt stretching across " <>
+                    "five thousand years of human history, arguing at length that credit and mutual " <>
+                    "obligation, rather than barter between strangers, actually built the earliest " <>
+                    "human economies, and insisting that money itself first arose as an abstract unit " <>
+                    "of account used to measure debts long before any coins were ever struck."
+
+  @review_html "<html><body><article><p>" <> @public_passage <> "</p></article></body></html>"
+
+  describe "§4c public-source grounding" do
+    test "an empty corpus grounds the turn in public sources, cited and framed as untrusted" do
+      user = insert(:user)
+
+      MockSearxngClient.put_response(
+        {:ok,
+         [
+           %{
+             title: "On Debt — LRB",
+             url: "https://93.184.216.34/debt",
+             description: "a landmark study"
+           }
+         ]}
+      )
+
+      MockFetcher.put("https://93.184.216.34/debt", {:ok, @review_html})
+
+      {:ok, result} =
+        Assistant.respond(user.id, "Help me think through my essay on debt and society.")
+
+      assert result.grounded_source == :public
+      assert result.spans == []
+
+      assert [
+               %{
+                 title: "On Debt — LRB",
+                 url: "https://93.184.216.34/debt",
+                 snippet: "a landmark study"
+               }
+             ] = result.public_sources
+
+      # the fetched text reached the model, framed as untrusted public quotation.
+      [{:complete, prompt, _opts} | _] = MockDialogueClient.sent()
+      assert prompt =~ "PUBLIC web sources"
+      assert prompt =~ "landmark study of debt"
+    end
+
+    test "a corpus hit is privileged — the public arm is never consulted" do
+      user = insert(:user)
+      seed_chunk(user.id, "the moors were cold and misty at dawn")
+
+      MockSearxngClient.put_response(
+        {:ok, [%{title: "x", url: "https://93.184.216.34/x", description: "d"}]}
+      )
+
+      MockFetcher.put("https://93.184.216.34/x", {:ok, @review_html})
+
+      {:ok, result} = Assistant.respond(user.id, "What were the moors like?")
+
+      assert result.grounded_source == :corpus
+      assert result.public_sources == []
+
+      [{:complete, prompt, _opts} | _] = MockDialogueClient.sent()
+      assert prompt =~ "author's own corpus"
+      refute prompt =~ "PUBLIC web sources"
+    end
+
+    test "neither corpus nor public sources bearing on the query → honestly ungrounded" do
+      user = insert(:user)
+      MockSearxngClient.put_response({:ok, []})
+
+      {:ok, result} = Assistant.respond(user.id, "Something nobody has written about at all.")
+
+      assert result.grounded_source == :none
+      assert result.public_sources == []
+      refute result.grounded
+    end
+
+    test "the copyright guard fires on a public source: reproducing it abstains the turn" do
+      user = insert(:user)
+
+      MockSearxngClient.put_response(
+        {:ok, [%{title: "LRB", url: "https://93.184.216.34/debt", description: "d"}]}
+      )
+
+      MockFetcher.put("https://93.184.216.34/debt", {:ok, @review_html})
+      # the model parrots the fetched source verbatim — the outward copyright guard
+      # (OutputGate.verbatim over the public text) must catch it exactly as it does
+      # the author's own prose.
+      MockDialogueClient.put_response({:ok, @public_passage})
+
+      {:ok, result} = Assistant.respond(user.id, "Tell me about this book on debt.")
+
+      assert result.refused == :verbatim
+      assert result.grounded_source == :public
+    end
   end
 end

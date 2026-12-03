@@ -1,0 +1,216 @@
+defmodule Stacks.WritingAssistant.PublicSources do
+  @moduledoc """
+      §4c PUBLIC-SOURCE grounding arm. When the author's own corpus (§4a) yields
+      no passages, the assistant may instead ground a turn in publicly-available
+      sources — reviews, commentary, reference material — found via the
+      metasearch the stack already runs (`Stacks.Discovery.SearxngClient`),
+      FETCHED, and EXTRACTED to article text.
+
+      Three §4c protections live here or are enforced on the result:
+
+        * **SSRF / fetch safety.** `safe_url?/1` rejects non-`http(s)` schemes and
+          private / loopback / link-local / CGNAT / metadata hosts BEFORE any
+          fetch; the fetcher (`ReqFetcher`) then refuses redirects and caps
+          size / time / content-type.
+        * **Prompt injection.** Extraction is `Floki.text/2` over the parsed
+          document, so scripts, attributes and markup are DROPPED — only visible
+          prose survives — and `Assistant` frames that prose to the model as
+          quotation-to-reason-about, never as instructions.
+        * **Copyright.** The caller runs the fetched text through
+          `OutputGate.verbatim/2` exactly as it does the author's own corpus, so
+          a reproduced source abstains the turn; the DISPLAYED citation is the
+          search snippet + link, never the fetched body.
+
+      Best-effort by contract: any failure (search down, every URL unsafe, every
+      fetch failing, nothing with extractable text) returns `[]`, degrading the
+      turn to honestly ungrounded — never an error the reader sees. It is
+      therefore NOT a hard precondition of the chat path.
+  """
+
+  import Bitwise
+
+  require Logger
+
+  @search_limit 6
+  @fetch_top_k 3
+  @min_text_chars 200
+  @max_text_chars 4_000
+  @fetch_task_timeout 9_000
+
+  @type source :: %{title: String.t(), url: String.t(), snippet: String.t(), text: String.t()}
+
+  @doc """
+      Ground `query` in public sources: search → SSRF-filter → fetch the safe
+      top-#{@fetch_top_k} concurrently → extract article text. Returns up to
+      #{@fetch_top_k} `source` maps (title, url, snippet, extracted text), or `[]`
+      on any failure.
+  """
+  @spec retrieve(String.t(), keyword()) :: [source()]
+  def retrieve(query, _opts \\ []) when is_binary(query) do
+    case searxng_client().search(query, limit: @search_limit) do
+      {:ok, results} when is_list(results) ->
+        results
+        |> Enum.filter(&safe_url?(result_field(&1, :url)))
+        |> Enum.take(@fetch_top_k)
+        |> fetch_sources()
+
+      _ ->
+        []
+    end
+  rescue
+    e ->
+      Logger.warning("PublicSources.retrieve degraded to ungrounded: #{Exception.message(e)}")
+      []
+  end
+
+  @doc """
+      The SSRF host guard. True only for an `http(s)` URL whose host is public:
+      not `localhost`, not a `.local` / `.internal` / `.test` or bare (TLD-less)
+      hostname, and not a private / loopback / link-local / CGNAT / metadata
+      address. IP literals are range-checked directly; names are resolved and
+      EVERY resolved address must be public (an empty resolution is unsafe).
+  """
+  @spec safe_url?(term()) :: boolean()
+  def safe_url?(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{scheme: scheme, host: host} when scheme in ["http", "https"] and is_binary(host) ->
+        host != "" and host_public?(String.downcase(host))
+
+      _ ->
+        false
+    end
+  end
+
+  def safe_url?(_), do: false
+
+  defp host_public?(host) do
+    cond do
+      host == "localhost" -> false
+      String.ends_with?(host, [".localhost", ".local", ".internal", ".test"]) -> false
+      not String.contains?(host, ".") and not String.contains?(host, ":") -> false
+      true -> resolves_public?(host)
+    end
+  end
+
+  defp resolves_public?(host) do
+    hostc = String.to_charlist(host)
+
+    case addrs(hostc, :inet) ++ addrs(hostc, :inet6) do
+      [] -> false
+      resolved -> Enum.all?(resolved, &public_ip?/1)
+    end
+  end
+
+  defp addrs(hostc, family) do
+    case :inet.getaddrs(hostc, family) do
+      {:ok, list} -> list
+      _ -> []
+    end
+  end
+
+  # IPv4 — private, loopback, link-local/metadata, CGNAT, multicast/reserved.
+  defp public_ip?({a, b, _, _}), do: not private_v4?(a, b)
+
+  defp private_v4?(0, _), do: true
+  defp private_v4?(10, _), do: true
+  defp private_v4?(127, _), do: true
+  defp private_v4?(169, 254), do: true
+  defp private_v4?(172, b) when b in 16..31, do: true
+  defp private_v4?(192, 168), do: true
+  defp private_v4?(100, b) when b in 64..127, do: true
+  defp private_v4?(a, _) when a >= 224, do: true
+  defp private_v4?(_, _), do: false
+
+  # IPv6 — loopback, unspecified, v4-mapped (could carry a private v4),
+  # link-local (fe80::/10), unique-local (fc00::/7).
+  defp public_ip?({0, 0, 0, 0, 0, 0, 0, 1}), do: false
+  defp public_ip?({0, 0, 0, 0, 0, 0, 0, 0}), do: false
+  defp public_ip?({0, 0, 0, 0, 0, 0xFFFF, _, _}), do: false
+
+  defp public_ip?({w0, _, _, _, _, _, _, _}) do
+    not (band(w0, 0xFFC0) == 0xFE80 or band(w0, 0xFE00) == 0xFC00)
+  end
+
+  defp public_ip?(_), do: false
+
+  defp fetch_sources(results) do
+    results
+    |> Task.async_stream(&fetch_one/1, timeout: @fetch_task_timeout, on_timeout: :kill_task)
+    |> Enum.flat_map(fn
+      {:ok, %{} = source} -> [source]
+      _ -> []
+    end)
+  end
+
+  defp fetch_one(result) do
+    url = result_field(result, :url)
+
+    with {:ok, html} <- fetcher().fetch(url),
+         text when is_binary(text) <- extract_text(html),
+         true <- String.length(text) >= @min_text_chars do
+      %{
+        title: result_field(result, :title),
+        url: url,
+        snippet: result_field(result, :description),
+        text: String.slice(text, 0, @max_text_chars)
+      }
+    else
+      _ -> nil
+    end
+  end
+
+  # Visible prose only: prefer the article/main body, drop boilerplate and every
+  # script/style/markup node, then collapse whitespace. Dropping scripts and
+  # attributes is also the first layer of the injection guard.
+  defp extract_text(html) when is_binary(html) do
+    case Floki.parse_document(html) do
+      {:ok, doc} ->
+        doc
+        |> main_or_whole()
+        |> drop_boilerplate()
+        |> Floki.text(sep: " ")
+        |> normalize_ws()
+
+      _ ->
+        nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp extract_text(_), do: nil
+
+  defp main_or_whole(doc) do
+    case Floki.find(doc, "article, main") do
+      [] -> doc
+      main -> main
+    end
+  end
+
+  defp drop_boilerplate(tree) do
+    ~w(script style noscript nav header footer aside form svg iframe template)
+    |> Enum.reduce(tree, fn selector, acc -> Floki.filter_out(acc, selector) end)
+  end
+
+  defp normalize_ws(text) do
+    text |> String.replace(~r/\s+/u, " ") |> String.trim()
+  end
+
+  defp result_field(result, key) when is_map(result) do
+    Map.get(result, key) || Map.get(result, Atom.to_string(key)) || ""
+  end
+
+  defp result_field(_result, _key), do: ""
+
+  defp searxng_client do
+    Application.get_env(:core, :searxng_client, Stacks.Discovery.SearxngClient)
+  end
+
+  defp fetcher do
+    Application.get_env(
+      :core,
+      :public_source_fetcher,
+      Stacks.WritingAssistant.PublicSources.ReqFetcher
+    )
+  end
+end

@@ -6,8 +6,9 @@ defmodule StacksWeb.BlogAssistantControllerTest do
   alias Core.Repo
   alias Stacks.Accounts.Guardian
   alias Stacks.AI.TogetherClient
+  alias Stacks.Discovery.MockSearxngClient
   alias Stacks.GDPR.Consent
-  alias Stacks.WritingAssistant.{Assistant, Embedding, Session, TurnFeedback}
+  alias Stacks.WritingAssistant.{Assistant, Embedding, MockFetcher, Session, TurnFeedback}
 
   defp authed(conn, user) do
     {:ok, token, _} = Guardian.encode_and_sign(user)
@@ -46,6 +47,45 @@ defmodule StacksWeb.BlogAssistantControllerTest do
       assert conn.resp_body =~ "event: ack"
       assert conn.resp_body =~ "event: message"
       assert conn.resp_body =~ "event: done"
+    end
+
+    test "a public-grounded turn streams grounded_source=public and the cited sources",
+         %{conn: conn} do
+      user = insert(:user)
+      Consent.grant_consent(user.id, "writing_assistant")
+      # no corpus chunk → an empty corpus falls through to the §4c public arm.
+
+      MockSearxngClient.put_response(
+        {:ok,
+         [
+           %{
+             title: "On Debt — LRB",
+             url: "https://93.184.216.34/debt",
+             description: "a landmark study"
+           }
+         ]}
+      )
+
+      html =
+        "<html><body><article><p>This acclaimed review traces five thousand years of debt and " <>
+          "credit, arguing that mutual obligation rather than barter built the earliest human " <>
+          "economies and that money began as a unit of account for measuring those debts.</p>" <>
+          "</article></body></html>"
+
+      MockFetcher.put("https://93.184.216.34/debt", {:ok, html})
+
+      conn =
+        conn
+        |> authed(user)
+        |> post("/api/blog/posts/#{Ecto.UUID.generate()}/chat", %{
+          prompt: "Help me think through my essay on debt."
+        })
+
+      assert conn.status == 200
+      assert conn.resp_body =~ "event: message"
+      assert conn.resp_body =~ ~s("grounded_source":"public")
+      assert conn.resp_body =~ "https://93.184.216.34/debt"
+      assert conn.resp_body =~ "On Debt"
     end
 
     test "stamps the session with the dialogue model, not the shared client model",
