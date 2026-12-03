@@ -5,7 +5,11 @@
 > sidecar/GPU (one-substrate ruling), no keep-warm pings (honest-waits ruling), the §11 data
 > model is DELIVERED (op.embeddings / book_content_chunks / consent purge shipped July), and
 > §12's rubric gates per the campaign's eval bar (recorded baseline, planted red,
-> faithfulness vs retrieved spans). Read §3/§4/§13 through those amendments.
+> faithfulness vs retrieved spans), and — a FIFTH amendment (ADR 027 §4b,
+> research-settled 2026-11-20) — retrieval is **VECTOR-ONLY** over encrypted
+> vectors (in-app cosine kNN, **NO FTS/BM25/RRF**), which **SUPERSEDES §7 (Hybrid
+> Search)** below: the corpus is encrypted at rest, so full-text search is
+> impossible by design. Read §3/§4/§4b/§7/§13 through those amendments.
 > Original status line (2026-08): Design / forward-looking. No code exists yet. Tracked by
 > US-12.2.1 (`docs/user_stories/US-12.2.1-writing-assistant.md`) and US-12.2.2
 > (`docs/user_stories/US-12.2.2-writing-assistant-data.md`). Builds on the blog
@@ -351,6 +355,17 @@ worker. Old and new versions coexist during transition — retrieval filters to
 ---
 
 ## 7. Hybrid Search
+
+> ⛔ **SUPERSEDED by [ADR 027](decisions/027-writing-assistant-architecture.md) §4b**
+> (research-settled 2026-11-20, owner requirement). The corpus is **encrypted at rest**
+> (AES-GCM over vectors AND chunk text), so PostgreSQL FTS / `tsvector` / BM25 / RRF over it
+> is **impossible** — there is no plaintext to index. Retrieval is **vector-only**: exact
+> in-app cosine kNN over the decrypted top-k, user-scoped, with a `do_not_retrieve`
+> exclusion (`Stacks.WritingAssistant.Retrieval`). The scaling path past ~1e4 chunks is
+> **quantized-HNSW**, never FTS. The hybrid design below is kept for history only — **do not
+> build it.** A retrieval-quality concern is addressed within vector-only (quantization,
+> reranking), not by reintroducing FTS, which would reopen the at-rest-plaintext risk §4b
+> closed.
 
 Pure cosine similarity misses exact keyword matches for author names, book
 titles, and specific philosophical terms. Hybrid search combines dense
