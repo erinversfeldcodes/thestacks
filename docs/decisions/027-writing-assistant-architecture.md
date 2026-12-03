@@ -208,21 +208,27 @@ snippet}` results that become both the dialogue's public context and the turn's
 cited sources. Consent-gated on `writing_assistant`; metered under the budget
 ceiling (US-12.3.1) like every other model-spend path.
 
-**MVP = snippets + links, no full-page fetch.** The first cut uses the search
-RESULTS (title + snippet + url) only: the model summarises the discourse and
-points the author at the sources. This deliberately sidesteps the two hardest
-surfaces; deeper review-RAG (fetch + extract + rank the page body) is a later
-refinement behind the two guards below and the §6 eval.
+**Fetch + extract review-RAG (owner RATIFIED 2026-12-03 — fetch from day one).**
+v1 does not stop at snippets: it FETCHES the top result pages, EXTRACTS the
+article text (boilerplate stripped), and grounds the turn in that content, citing
+each source. The owner chose the fuller version over a snippets-only first cut,
+so the page-fetch surface and its guard (SSRF, below) are in scope from the
+START, not deferred.
 
-**Two new hard protections (both ship-gating under §5):**
+**Three new hard protections (all ship-gating under §5):**
 - **Copyright (mirror of §4b.1's never-verbatim, pointed outward).** The turn
-  must LINK + SUMMARISE, never reproduce a source's text; at most a short
-  attributed quote. A new `OutputGate` check over the public snippets — the
+  must LINK + SUMMARISE, never reproduce a source's extracted text; at most a
+  short attributed quote. A new `OutputGate` check over the fetched text — the
   outward twin of `verbatim/3`.
-- **Prompt injection.** A fetched/returned public result is UNTRUSTED DATA, never
+- **Prompt injection.** A fetched public page is UNTRUSTED DATA, never
   instructions. The pipeline passes it as data, the model is told to treat source
   content as quotation to reason about — never as commands — and a source that
   tries to redirect the assistant is ignored, not obeyed.
+- **SSRF / fetch safety.** A result URL is attacker-influenced (SearXNG returns
+  whatever the web holds), so the fetcher refuses private / internal / loopback
+  / link-local hosts and non-`http(s)` schemes, caps response size and time, and
+  accepts only HTML — the public arm must never become a request-forgery
+  primitive into the cluster's own network.
 
 **Eval (§6 extension).** `OutputGate.faithfulness/2` and the `:faithfulness`
 golden dimension extend to check a public-grounded turn's claims against the
