@@ -28,17 +28,17 @@ goodStatus body =
 
 groundedStream : String
 groundedStream =
-    "event: ack\ndata: {\"post_id\":\"p1\"}\n\nevent: message\ndata: {\"response\":\"What pulls you to the moors?\",\"spans\":[\"the moors were cold and misty at dawn\"],\"grounded\":true,\"refused\":null}\n\nevent: done\ndata: {}\n\n"
+    "event: ack\ndata: {\"post_id\":\"p1\"}\n\nevent: message\ndata: {\"response\":\"What pulls you to the moors?\",\"spans\":[\"the moors were cold and misty at dawn\"],\"grounded\":true,\"refused\":null,\"grounded_source\":\"corpus\",\"public_sources\":[]}\n\nevent: done\ndata: {}\n\n"
 
 
 ungroundedStream : String
 ungroundedStream =
-    "event: ack\ndata: {\"post_id\":\"p1\"}\n\nevent: message\ndata: {\"response\":\"Tell me what you are trying to work out.\",\"spans\":[],\"grounded\":false,\"refused\":null}\n\nevent: done\ndata: {}\n\n"
+    "event: ack\ndata: {\"post_id\":\"p1\"}\n\nevent: message\ndata: {\"response\":\"Tell me what you are trying to work out.\",\"spans\":[],\"grounded\":false,\"refused\":null,\"grounded_source\":\"none\",\"public_sources\":[]}\n\nevent: done\ndata: {}\n\n"
 
 
 refusedStream : String
 refusedStream =
-    "event: ack\ndata: {\"post_id\":\"p1\"}\n\nevent: message\ndata: {\"response\":\"I won't write it for you.\",\"spans\":[],\"grounded\":null,\"refused\":\"ghostwriting\"}\n\nevent: done\ndata: {}\n\n"
+    "event: ack\ndata: {\"post_id\":\"p1\"}\n\nevent: message\ndata: {\"response\":\"I won't write it for you.\",\"spans\":[],\"grounded\":null,\"refused\":\"ghostwriting\",\"grounded_source\":null,\"public_sources\":[]}\n\nevent: done\ndata: {}\n\n"
 
 
 suite : Test
@@ -76,6 +76,8 @@ resolveChatSuite =
                             , spans = [ "the moors were cold and misty at dawn" ]
                             , grounded = Just True
                             , refused = Nothing
+                            , groundedSource = Just "corpus"
+                            , publicSources = []
                             }
                         )
         , test "an ungrounded turn has no citation spans and grounded False" <|

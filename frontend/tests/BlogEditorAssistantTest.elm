@@ -25,6 +25,8 @@ groundedTurn =
     , spans = [ "the moors were cold and misty at dawn" ]
     , grounded = Just True
     , refused = Nothing
+    , groundedSource = Just "corpus"
+    , publicSources = []
     }
 
 
@@ -34,6 +36,8 @@ ungroundedTurn =
     , spans = []
     , grounded = Just False
     , refused = Nothing
+    , groundedSource = Just "none"
+    , publicSources = []
     }
 
 
@@ -43,6 +47,8 @@ refusedTurn =
     , spans = []
     , grounded = Nothing
     , refused = Just "ghostwriting"
+    , groundedSource = Nothing
+    , publicSources = []
     }
 
 
@@ -56,6 +62,8 @@ retrievedButUnanchoredTurn =
     , spans = [ "the moors were cold and misty at dawn" ]
     , grounded = Just False
     , refused = Nothing
+    , groundedSource = Just "none"
+    , publicSources = []
     }
 
 
@@ -75,6 +83,7 @@ modelWith chatLog =
     , chatLog = chatLog
     , chatPending = Nothing
     , feedback = Dict.empty
+    , assistantOpen = True
     }
 
 

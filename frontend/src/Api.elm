@@ -71,6 +71,7 @@ module Api exposing
     , ProgressError(..)
     , PublicProfile
     , PublicProfileSummary
+    , PublicSource
     , PublicationState(..)
     , Refusal(..)
     , RegisterError(..)
@@ -1921,6 +1922,19 @@ type alias ChatTurn =
     , spans : List String
     , grounded : Maybe Bool
     , refused : Maybe String
+    , groundedSource : Maybe String
+    , publicSources : List PublicSource
+    }
+
+
+{-| A single public web source the assistant cited for a `public`-grounded
+turn. Empty for corpus- and ungrounded turns, which lean on the author's own
+writing or on nothing at all.
+-}
+type alias PublicSource =
+    { title : String
+    , url : String
+    , snippet : String
     }
 
 
@@ -2005,11 +2019,23 @@ chatDataLine frame =
 
 chatTurnDecoder : Decoder ChatTurn
 chatTurnDecoder =
-    Decode.map4 ChatTurn
+    Decode.map6 ChatTurn
         (Decode.field "response" Decode.string)
         (Decode.field "spans" (Decode.list Decode.string))
         (Decode.field "grounded" (Decode.nullable Decode.bool))
         (Decode.field "refused" (Decode.nullable Decode.string))
+        (Decode.field "grounded_source" (Decode.nullable Decode.string))
+        (Decode.maybe (Decode.field "public_sources" (Decode.list publicSourceDecoder))
+            |> Decode.map (Maybe.withDefault [])
+        )
+
+
+publicSourceDecoder : Decoder PublicSource
+publicSourceDecoder =
+    Decode.map3 PublicSource
+        (Decode.field "title" Decode.string)
+        (Decode.field "url" Decode.string)
+        (Decode.field "snippet" Decode.string)
 
 
 {-| The standard `Http.Response` → `Result Http.Error` translation that

@@ -119,7 +119,9 @@ suite =
                   "response": "What pulls you to the moors?",
                   "spans": ["the moors were cold and misty at dawn"],
                   "refused": null,
-                  "grounded": true
+                  "grounded": true,
+                  "grounded_source": "corpus",
+                  "public_sources": []
                 }
                 """
             ]

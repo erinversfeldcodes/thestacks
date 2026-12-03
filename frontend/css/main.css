@@ -53,6 +53,13 @@
        2.5%-white card wash, so it clears AA in both places this text actually
        sits — with the same hue, just carried further from the background. */
     --accent-text: #6a9d78;
+
+    /* The public-source grounding hue: the wishlist shelf's inked blue, lifted
+       to a named token so the writing assistant can mark a turn drawn from the
+       open web distinctly from a corpus turn (sage) and an ungrounded one
+       (gold). Measured at ~6.7:1 on --bg, so it reads as both a seam and body
+       text — unlike --accent, it needs no separate text variant. */
+    --accent-public: #7b9eb8;
     --shelf-bg: #3d2b1f;
     --wallpaper-color: #2a3d2f;
     --border: rgba(255, 255, 255, 0.1);
@@ -8671,6 +8678,14 @@ h4 {
     border-left-color: var(--accent);
 }
 
+/* Drawn from the open web: the seam goes solid inked blue — standing on
+ * something real, but not on YOUR words, so it reads distinctly from the sage
+ * corpus seam. (Ordered after the neutral seam so it wins at equal
+ * specificity.) */
+.writing-assistant__bubble--public {
+    border-left-color: var(--accent-public);
+}
+
 /* Unmoored: the seam frays to a dashed, muted line — the coach is visibly not
  * standing on your words. */
 .writing-assistant__bubble--ungrounded {
@@ -8719,6 +8734,18 @@ h4 {
     font-size: 0.8em;
 }
 
+/* Drawn from the open web: inked blue, with a small outbound arrow — honest
+ * that the footing is real but external, distinct from the sage corpus tick
+ * and the gold unmoored line. */
+.writing-assistant__grounding--public {
+    color: var(--accent-public);
+}
+
+.writing-assistant__grounding--public::before {
+    content: "\2197";
+    font-size: 0.8em;
+}
+
 .writing-assistant__grounding--no {
     color: var(--warning);
     font-style: italic;
@@ -8753,6 +8780,54 @@ h4 {
     margin: 0 0 var(--space-2);
     padding: 0.2rem 0 0.2rem var(--space-3);
     border-left: 2px solid var(--accent);
+    font-family: var(--font-body);
+    font-size: var(--size-sm);
+    color: var(--text-muted);
+}
+
+/* Public sources, cited Perplexity-style: the turn stood on the open web, so
+ * each source is a real, followable link rather than a quoted span. The block
+ * mirrors the citations divider; the inked-blue seam ties it to the public
+ * grounding seam and badge. */
+.writing-assistant__sources {
+    margin-top: var(--space-4);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+}
+
+.writing-assistant__sources-label {
+    margin: 0 0 var(--space-2);
+    font-family: var(--font-body);
+    font-size: var(--size-xs);
+    color: var(--text-muted);
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+.writing-assistant__source {
+    display: block;
+    margin: 0 0 var(--space-2);
+    padding: 0.2rem 0 0.2rem var(--space-3);
+    border-left: 2px solid var(--accent-public);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.writing-assistant__source:hover {
+    background: var(--border);
+}
+
+.writing-assistant__source-title {
+    display: block;
+    font-family: var(--font-body);
+    font-size: var(--size-sm);
+    font-weight: 700;
+    color: var(--accent-public);
+}
+
+.writing-assistant__source-snippet {
+    display: block;
+    margin-top: var(--space-1);
     font-family: var(--font-body);
     font-size: var(--size-sm);
     color: var(--text-muted);

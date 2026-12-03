@@ -13,7 +13,7 @@ import Components.SaveButton as SaveButton
 import Dict exposing (Dict)
 import Effect
 import Html exposing (Html, a, aside, blockquote, button, div, h1, h2, label, option, p, select, span, text, textarea)
-import Html.Attributes exposing (attribute, class, disabled, href, placeholder, rows, selected, type_, value)
+import Html.Attributes exposing (attribute, class, disabled, href, placeholder, rel, rows, selected, target, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Http
 import Json.Decode as Decode
@@ -743,9 +743,9 @@ viewTurn index feedback turn =
                 ]
 
         Nothing ->
-            div [ class ("writing-assistant__bubble writing-assistant__bubble--assistant " ++ groundingSeam turn.grounded) ]
+            div [ class ("writing-assistant__bubble writing-assistant__bubble--assistant " ++ groundingSeam turn.groundedSource) ]
                 [ p [ class "writing-assistant__response" ] [ text turn.response ]
-                , viewGrounding turn.grounded
+                , viewGrounding turn
                 , viewCitations turn
                 , viewFeedbackRow index feedback
                 ]
@@ -769,29 +769,38 @@ refusalLabel reason =
 
 
 {-| The margin seam carries the grounding verdict at a glance: sage and solid
-when the turn is rooted in the author's corpus, dashed and muted when it is
-not — the same honesty the grounding line states in words.
+when the turn is rooted in the author's corpus, an inked-blue seam when it
+leans on public sources, dashed and muted when it stands on neither — the same
+honesty the grounding line states in words.
 -}
-groundingSeam : Maybe Bool -> String
-groundingSeam grounded =
-    case grounded of
-        Just True ->
+groundingSeam : Maybe String -> String
+groundingSeam groundedSource =
+    case groundedSource of
+        Just "corpus" ->
             "writing-assistant__bubble--grounded"
+
+        Just "public" ->
+            "writing-assistant__bubble--public"
 
         _ ->
             "writing-assistant__bubble--ungrounded"
 
 
-{-| The server's `grounded` flag, surfaced plainly on every answered turn. The
-assistant does not get to claim it stands on the author's corpus when it does
-not — an ungrounded turn says so, in its own words.
+{-| The server's grounding verdict, surfaced plainly on every answered turn.
+The assistant does not get to claim it stands on the author's corpus when it
+drew on the open web, nor claim either when it stood on nothing — each turn
+says which arm carried it, in its own words.
 -}
-viewGrounding : Maybe Bool -> Html Msg
-viewGrounding grounded =
-    case grounded of
-        Just True ->
+viewGrounding : Api.ChatTurn -> Html Msg
+viewGrounding turn =
+    case turn.groundedSource of
+        Just "corpus" ->
             p [ class "writing-assistant__grounding writing-assistant__grounding--yes" ]
                 [ text "Grounded in your corpus" ]
+
+        Just "public" ->
+            p [ class "writing-assistant__grounding writing-assistant__grounding--public" ]
+                [ text "Drawn from public sources" ]
 
         _ ->
             p [ class "writing-assistant__grounding writing-assistant__grounding--no" ]
@@ -805,17 +814,26 @@ viewCitations turn =
             text ""
 
         Nothing ->
-            case turn.spans of
-                [] ->
-                    p [ class "writing-assistant__citations writing-assistant__citations--none" ]
-                        [ text "No passages from your own writing bore on this, so I'm asking rather than asserting." ]
-
-                spans ->
-                    div [ class "writing-assistant__citations" ]
-                        (p [ class "writing-assistant__citations-label" ]
-                            [ text (citationsLabel turn.grounded) ]
-                            :: List.map viewCitation spans
+            case ( turn.groundedSource, turn.publicSources ) of
+                ( Just "public", first :: rest ) ->
+                    div [ class "writing-assistant__sources" ]
+                        (p [ class "writing-assistant__sources-label" ]
+                            [ text "Drawn from public sources:" ]
+                            :: List.map viewPublicSource (first :: rest)
                         )
+
+                _ ->
+                    case turn.spans of
+                        [] ->
+                            p [ class "writing-assistant__citations writing-assistant__citations--none" ]
+                                [ text "No passages from your own writing bore on this, so I'm asking rather than asserting." ]
+
+                        spans ->
+                            div [ class "writing-assistant__citations" ]
+                                (p [ class "writing-assistant__citations-label" ]
+                                    [ text (citationsLabel turn.grounded) ]
+                                    :: List.map viewCitation spans
+                                )
 
 
 {-| The label over the retrieved spans tells the truth about how they were
@@ -835,6 +853,23 @@ citationsLabel grounded =
 viewCitation : String -> Html Msg
 viewCitation passage =
     blockquote [ class "writing-assistant__citation" ] [ text passage ]
+
+
+{-| One cited public source, Perplexity-style: a titled link that opens in a
+new tab, with the server's snippet beneath it so the author can weigh the
+source before following it.
+-}
+viewPublicSource : Api.PublicSource -> Html Msg
+viewPublicSource source =
+    a
+        [ class "writing-assistant__source"
+        , href source.url
+        , target "_blank"
+        , rel "noopener noreferrer"
+        ]
+        [ span [ class "writing-assistant__source-title" ] [ text source.title ]
+        , span [ class "writing-assistant__source-snippet" ] [ text source.snippet ]
+        ]
 
 
 {-| Per-turn feedback: usefulness, not enjoyment. Two buttons, no comment box
