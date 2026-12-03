@@ -4280,6 +4280,8 @@ settingsLinks =
     , { label = "Password", path = Route.toPath SettingsPassword }
     , { label = "Activity Log", path = Route.toPath SettingsAuditLog }
     , { label = "Reading Insights", path = Route.toPath Insights }
+    , { label = "Writing assistant", path = Route.toPath SettingsWritingAssistant }
+    , { label = "Writing corpus", path = Route.toPath SettingsCorpus }
     , { label = "Tell us", path = Route.toPath Route.Feedback }
     ]
 

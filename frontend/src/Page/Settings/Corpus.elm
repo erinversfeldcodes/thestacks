@@ -1,9 +1,8 @@
 module Page.Settings.Corpus exposing
     ( Model
-    , Msg(..)
+    , Msg
     , OutMsg(..)
     , init
-    , initWithEffect
     , update
     , view
     )

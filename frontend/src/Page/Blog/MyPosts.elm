@@ -1,6 +1,6 @@
 module Page.Blog.MyPosts exposing
     ( Model
-    , Msg(..)
+    , Msg
     , init
     , update
     , view

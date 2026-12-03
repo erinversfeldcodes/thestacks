@@ -802,6 +802,34 @@ suite =
                         |> List.length
                         |> Expect.equal 1
             ]
+        , describe "GET /api/writing-assistant/sessions and /api/writing/works|chunks"
+            -- Source: `WritingAssistantSessionController.render_session/1` (wrapped
+            -- in `%{sessions: [...]}` by `index/2`) and `WritingController`'s
+            -- `render_work/1` (wrapped `%{works: [...]}`) and `render_chunk/1`
+            -- (wrapped `%{chunks: [...]}`). topic/model (session) and
+            -- exemplar_quality/note (chunk) are the only nullable fields and are
+            -- driven null below; the rest are always present.
+            -- The item decoders (assistantSessionDecoder, corpusWorkDecoder,
+            -- corpusChunkDecoder) are internal to Api.elm; each list fixture
+            -- exercises its item decoder through its parent, which is what the
+            -- coverage gate credits. The null arms (topic/model, exemplar_quality/
+            -- note) are driven inside the list rows.
+            [ accepts "the sessions list decodes (null topic + model in a row)"
+                Api.assistantSessionsDecoder
+                """
+                {"sessions":[{"id":"s-1","started_at":"2026-03-29T12:00:00Z","topic":"post:p1","model":"openai/gpt-oss-120b","feedback_count":3},{"id":"s-2","started_at":"2026-03-30T09:00:00Z","topic":null,"model":null,"feedback_count":0}]}
+                """
+            , accepts "the works list decodes"
+                Api.corpusWorksDecoder
+                """
+                {"works":[{"id":"w-1","title":"My Manuscript","source_format":"txt","imported_at":"2026-03-29T12:00:00Z","chunk_count":12}]}
+                """
+            , accepts "the chunks list decodes (null exemplar_quality + note in a row)"
+                Api.corpusChunksDecoder
+                """
+                {"chunks":[{"id":"c-1","chunk_index":0,"chunk_text":"the moors were cold","char_start":0,"char_end":19,"tags":["exemplar"],"exemplar_quality":5,"do_not_retrieve":false,"note":"a private note"},{"id":"c-2","chunk_index":1,"chunk_text":"and misty at dawn","char_start":20,"char_end":37,"tags":[],"exemplar_quality":null,"do_not_retrieve":true,"note":null}]}
+                """
+            ]
         ]
 
 

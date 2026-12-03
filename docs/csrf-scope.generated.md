@@ -21,6 +21,7 @@ in-scope DELETE /api/placements/:id
 in-scope DELETE /api/shelves/:id
 exempt:test_helper DELETE /api/test/admin-sessions
 in-scope DELETE /api/users/:id/block
+in-scope DELETE /api/writing-assistant/sessions/:id
 in-scope POST /api/admin/auth/login
 in-scope POST /api/admin/auth/mfa/confirm
 in-scope POST /api/admin/auth/mfa/setup

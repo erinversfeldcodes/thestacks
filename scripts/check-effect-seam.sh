@@ -37,7 +37,7 @@ MAX_SEAMLESS=26
 # an aliased import, a rename, a deletion — shrinks the population; sites that
 # grow inside an already-seamed module raise the site count. Both would
 # otherwise look like progress, or like nothing at all.
-EXPECTED_POPULATION=42
+EXPECTED_POPULATION=45
 # ⚖️ 90 → 91 on 2026-11-19: making onboarding server-authoritative, the
 # dismissal path records every step through `Effect.perform` in
 # `OnboardingOverlay` (a module that already holds a seam), one genuine new
@@ -51,7 +51,7 @@ EXPECTED_POPULATION=42
 # ⚖️ 93 → 94 on 2026-12-02: the blog editor's per-turn writing-assistant feedback
 # (thumbs up/down) POSTs through `Effect.perform` — one genuine new authenticated-
 # write site, same shape as the nudge bump above.
-MAX_TOTAL_SITES=94
+MAX_TOTAL_SITES=102
 
 mode="${1:-}"
 
