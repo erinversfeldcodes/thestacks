@@ -6649,6 +6649,18 @@ h4 {
     border-radius: var(--radius-sm);
 }
 
+/* The owner's delete control, set apart below the post — a quiet row until the
+   confirm step, which puts the warning beside the irreversible action. */
+.blog-post__danger {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    margin-top: var(--space-5);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border);
+}
+
 /* The paging affordance for the discovery feed. Centred and set apart from the
    list, because it is the end of the page rather than another entry in it. */
 .blog-archive__load-more {

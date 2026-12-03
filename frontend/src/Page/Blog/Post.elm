@@ -44,6 +44,10 @@ type alias Model =
     -- post's age relative to now ("2 minutes ago"). `Nothing` until it resolves;
     -- the byline shows the plain date until then.
     , now : Maybe Time.Posix
+
+    -- The owner's delete flow: a confirm step guards the irreversible DELETE.
+    , deleteConfirming : Bool
+    , deleting : RemoteData Http.Error ()
     }
 
 
@@ -66,6 +70,10 @@ type Msg
     | SyndicationMsg Syndication.Msg
     | EscapePressed
     | GotNow Time.Posix
+    | RequestDeletePost
+    | CancelDeletePost
+    | ConfirmDeletePost
+    | PostDeleted (Result Http.Error ())
 
 
 type OutMsg
@@ -73,6 +81,7 @@ type OutMsg
     | SessionExpired
     | EscapeUnhandled
     | RequestCopy String
+    | PostWasDeleted
 
 
 init : String -> Maybe Api.Credentials -> Maybe String -> String -> ( Model, Cmd Msg )
@@ -98,6 +107,8 @@ initWithEffect postId maybeToken currentUserId origin =
       , origin = origin
       , syndication = Nothing
       , now = Nothing
+      , deleteConfirming = False
+      , deleting = NotAsked
       }
     , Effect.Batch
         [ Effect.Custom (Task.perform GotNow Time.now)
@@ -313,6 +324,35 @@ updateWithEffect msg model maybeToken =
                     else
                         ( { model | commentSubmitting = False }, Effect.None, NoOut )
 
+        RequestDeletePost ->
+            ( { model | deleteConfirming = True, deleting = NotAsked }, Effect.None, NoOut )
+
+        CancelDeletePost ->
+            ( { model | deleteConfirming = False }, Effect.None, NoOut )
+
+        ConfirmDeletePost ->
+            case maybeToken of
+                Just token ->
+                    ( { model | deleting = Loading }
+                    , Effect.authed (Api.deleteBlogPostRequest model.postId)
+                        token
+                        { onExpired = SessionExpiryDetected
+                        , onResponse = Api.resolveWhatever >> PostDeleted
+                        }
+                    , NoOut
+                    )
+
+                Nothing ->
+                    ( model, Effect.None, NoOut )
+
+        PostDeleted result ->
+            case result of
+                Ok _ ->
+                    ( { model | deleting = Success () }, Effect.None, PostWasDeleted )
+
+                Err err ->
+                    ( { model | deleting = Failure err, deleteConfirming = False }, Effect.None, NoOut )
+
         DeleteComment commentId ->
             case maybeToken of
                 Just token ->
@@ -511,6 +551,11 @@ view model =
                 in
                 div []
                     [ viewPost model.now post isOwner
+                    , if isOwner then
+                        viewDeletePost model
+
+                      else
+                        text ""
                     , case model.syndication of
                         Just syndicationModel ->
                             Html.map SyndicationMsg
@@ -531,6 +576,52 @@ view model =
                     , viewComments model
                     ]
         ]
+
+
+{-| The owner's delete control. A plain button that becomes a confirm first,
+since the delete is irreversible; on success the shell routes away
+(`PostWasDeleted` → "Your posts").
+-}
+viewDeletePost : Model -> Html Msg
+viewDeletePost model =
+    div [ class "blog-post__danger" ]
+        (if model.deleteConfirming then
+            [ span [] [ text "Delete this post? This can't be undone." ]
+            , button
+                [ class "btn btn--danger"
+                , onClick ConfirmDeletePost
+                , disabled (model.deleting == Loading)
+                ]
+                [ text
+                    (if model.deleting == Loading then
+                        "Deleting…"
+
+                     else
+                        "Delete post"
+                    )
+                ]
+            , button
+                [ class "btn btn--secondary"
+                , onClick CancelDeletePost
+                , disabled (model.deleting == Loading)
+                ]
+                [ text "Keep it" ]
+            , case model.deleting of
+                Failure _ ->
+                    span [ class "error" ] [ text "Couldn't delete the post. Please try again." ]
+
+                _ ->
+                    text ""
+            ]
+
+         else
+            [ button
+                [ class "btn btn--danger"
+                , onClick RequestDeletePost
+                ]
+                [ text "Delete post" ]
+            ]
+        )
 
 
 viewPost : Maybe Time.Posix -> BlogPost -> Bool -> Html Msg

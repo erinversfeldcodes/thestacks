@@ -145,6 +145,7 @@ module Api exposing
     , credentials
     , decodeUploadInit
     , deleteAccountRequest
+    , deleteBlogPostRequest
     , deleteCommentRequest
     , deleteShelfRequest
     , encodeProfileBody
@@ -4433,6 +4434,17 @@ deleteCommentRequest : String -> RequestSpec
 deleteCommentRequest commentId =
     { method = "DELETE"
     , url = Api.Url.path [ "api", "comments", commentId ] []
+    , body = NoBody
+    }
+
+
+{-| `DELETE /api/blog/posts/:id` — delete one's own post. Owner-checked on the
+server; sent with the caller's session.
+-}
+deleteBlogPostRequest : String -> RequestSpec
+deleteBlogPostRequest postId =
+    { method = "DELETE"
+    , url = Api.Url.path [ "api", "blog", "posts", postId ] []
     , body = NoBody
     }
 

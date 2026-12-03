@@ -2850,6 +2850,14 @@ update msg model =
                             , Cmd.map BlogPostMsg subCmd
                             )
 
+                        BlogPostPage.PostWasDeleted ->
+                            ( { model | page = PageBlogPost newSubModel }
+                            , Cmd.batch
+                                [ Cmd.map BlogPostMsg subCmd
+                                , Nav.pushUrl model.key (Route.toPath Route.BlogMine)
+                                ]
+                            )
+
                         BlogPostPage.RequestCopy payload ->
                             ( { model | page = PageBlogPost newSubModel }
                             , Cmd.batch
