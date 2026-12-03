@@ -13,7 +13,6 @@ defmodule Stacks.Blog do
   alias Stacks.AI.CallLog
   alias Stacks.Blog.{Post, PostBookAssociation, PostComment}
   alias Stacks.Events
-  alias Stacks.Social
   alias Stacks.Visibility
 
   @doc """
@@ -531,16 +530,30 @@ defmodule Stacks.Blog do
   """
   @spec list_comments(binary(), binary() | nil) :: [map()]
   def list_comments(post_id, viewer_id) do
-    blocked_ids = if viewer_id, do: Social.blocked_user_ids(viewer_id), else: []
-
-    all_comments =
-      Repo.all(
-        from(c in PostComment,
-          where: c.post_id == ^post_id,
-          where: c.author_id not in ^blocked_ids,
-          order_by: [asc: c.created_at]
-        )
+    base =
+      from(c in PostComment,
+        where: c.post_id == ^post_id,
+        order_by: [asc: c.created_at]
       )
+
+    # Mutual block: hide a comment when a block exists between the viewer and its
+    # author in EITHER direction. `op.blocked_pair/2` is the both-directions
+    # authorisation gate (SECURITY DEFINER, GRANTed to stacks_app), so it sees
+    # the reverse block the viewer's own RLS scope on `op.user_blocks` cannot —
+    # which is why the one-directional `Social.blocked_user_ids` list could only
+    # hide the people the viewer blocked, never the people who blocked the viewer.
+    scoped =
+      case viewer_id do
+        nil ->
+          base
+
+        vid ->
+          from(c in base,
+            where: fragment("NOT op.blocked_pair(?, ?)", type(^vid, Ecto.UUID), c.author_id)
+          )
+      end
+
+    all_comments = Repo.all(scoped)
 
     top_level = Enum.filter(all_comments, &is_nil(&1.parent_id))
     replies_by_parent = Enum.group_by(Enum.filter(all_comments, & &1.parent_id), & &1.parent_id)

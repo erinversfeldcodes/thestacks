@@ -49,6 +49,24 @@ defmodule Stacks.BlogCommentTest do
       assert hd(comments).body == "Visible"
     end
 
+    test "excludes comments from users who blocked the viewer (mutual)" do
+      viewer = insert(:user)
+      blocker = insert(:user)
+      post = published_post(insert(:user))
+
+      insert(:post_comment, post: post, author: blocker, body: "Hidden both ways")
+      insert(:post_comment, post: post, author: viewer, body: "Visible")
+
+      # The REVERSE direction: the comment's author blocked the VIEWER, not the
+      # other way round. The old one-directional filter missed this; the mutual
+      # `op.blocked_pair` catch hides it.
+      insert(:user_block, blocker: blocker, blocked: viewer)
+
+      comments = Blog.list_comments(post.id, viewer.id)
+      assert length(comments) == 1
+      assert hd(comments).body == "Visible"
+    end
+
     test "does not filter comments when viewer_id is nil" do
       blocker = insert(:user)
       blocked = insert(:user)
