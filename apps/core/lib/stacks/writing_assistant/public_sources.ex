@@ -111,16 +111,6 @@ defmodule Stacks.WritingAssistant.PublicSources do
   # IPv4 — private, loopback, link-local/metadata, CGNAT, multicast/reserved.
   defp public_ip?({a, b, _, _}), do: not private_v4?(a, b)
 
-  defp private_v4?(0, _), do: true
-  defp private_v4?(10, _), do: true
-  defp private_v4?(127, _), do: true
-  defp private_v4?(169, 254), do: true
-  defp private_v4?(172, b) when b in 16..31, do: true
-  defp private_v4?(192, 168), do: true
-  defp private_v4?(100, b) when b in 64..127, do: true
-  defp private_v4?(a, _) when a >= 224, do: true
-  defp private_v4?(_, _), do: false
-
   # IPv6 — loopback, unspecified, v4-mapped (could carry a private v4),
   # link-local (fe80::/10), unique-local (fc00::/7).
   defp public_ip?({0, 0, 0, 0, 0, 0, 0, 1}), do: false
@@ -132,6 +122,16 @@ defmodule Stacks.WritingAssistant.PublicSources do
   end
 
   defp public_ip?(_), do: false
+
+  defp private_v4?(0, _), do: true
+  defp private_v4?(10, _), do: true
+  defp private_v4?(127, _), do: true
+  defp private_v4?(169, 254), do: true
+  defp private_v4?(172, b) when b in 16..31, do: true
+  defp private_v4?(192, 168), do: true
+  defp private_v4?(100, b) when b in 64..127, do: true
+  defp private_v4?(a, _) when a >= 224, do: true
+  defp private_v4?(_, _), do: false
 
   defp fetch_sources(results) do
     results
