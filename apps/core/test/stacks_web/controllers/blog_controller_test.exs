@@ -46,7 +46,7 @@ defmodule StacksWeb.BlogControllerTest do
       assert error =~ "visibility"
     end
 
-    test "returns 422 when required fields are missing", %{conn: conn} do
+    test "creates an untitled draft — title and body are optional until publish", %{conn: conn} do
       user = insert(:user)
 
       conn =
@@ -54,7 +54,9 @@ defmodule StacksWeb.BlogControllerTest do
         |> auth_conn(user)
         |> post("/api/blog/posts", %{})
 
-      assert %{"errors" => _errors} = json_response(conn, 422)
+      # A draft may be saved before it is titled; publish is where title/body
+      # become mandatory (see Blog.publish_post/2).
+      assert %{"post" => %{"id" => _id}} = json_response(conn, 201)
     end
 
     test "returns 401 when unauthenticated", %{conn: conn} do

@@ -21,7 +21,7 @@ defmodule Stacks.Blog.PostTest do
       assert changeset.valid?
     end
 
-    test "is invalid without title" do
+    test "is valid WITHOUT a title — a draft may be untitled; it defaults to \"\"" do
       user = insert(:user)
 
       changeset =
@@ -31,11 +31,12 @@ defmodule Stacks.Blog.PostTest do
           visibility: "owner"
         })
 
-      refute changeset.valid?
-      assert %{title: [_ | _]} = errors_on(changeset)
+      # Title is required to PUBLISH (publish_post/2), not to save a draft.
+      assert changeset.valid?
+      assert Ecto.Changeset.get_field(changeset, :title) == ""
     end
 
-    test "is invalid without body" do
+    test "is valid WITHOUT a body; it defaults to \"\"" do
       user = insert(:user)
 
       changeset =
@@ -45,8 +46,8 @@ defmodule Stacks.Blog.PostTest do
           visibility: "owner"
         })
 
-      refute changeset.valid?
-      assert %{body: [_ | _]} = errors_on(changeset)
+      assert changeset.valid?
+      assert Ecto.Changeset.get_field(changeset, :body) == ""
     end
 
     test "is invalid with an unknown visibility value" do

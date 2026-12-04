@@ -73,11 +73,17 @@ defmodule Stacks.BlogTest do
       assert post.visibility == "owner"
     end
 
-    test "returns changeset error when required fields are missing" do
+    test "saves a draft with no title or body yet — work in progress is not blocked" do
       user = insert(:user)
-      attrs = %{title: nil, body: nil}
 
-      assert {:error, %Ecto.Changeset{}} = Blog.create_post(user, attrs)
+      # The editor sends "" for empty fields; a missing key must not 500 either.
+      assert {:ok, blank} = Blog.create_post(user, %{title: "", body: ""})
+      assert blank.title == ""
+      assert blank.body == ""
+
+      assert {:ok, no_keys} = Blog.create_post(user, %{})
+      assert no_keys.title == ""
+      assert no_keys.body == ""
     end
 
     test "emits blog.post_created event on success" do
@@ -172,6 +178,19 @@ defmodule Stacks.BlogTest do
       post = insert(:post, user: owner, published_at: nil)
 
       assert {:error, :unauthorized} = Blog.publish_post(post, other)
+    end
+
+    test "refuses to publish a draft with a blank title or body" do
+      user = insert(:user)
+      {:ok, draft} = Blog.create_post(user, %{title: "", body: ""})
+
+      assert {:error, %Ecto.Changeset{} = cs} = Blog.publish_post(draft, user)
+      assert %{title: _, body: _} = errors_on(cs)
+      refute draft.published_at
+
+      {:ok, titled} = Blog.update_post(draft, user, %{title: "A Title", body: "Some words."})
+      assert {:ok, published} = Blog.publish_post(titled, user)
+      assert published.published_at
     end
 
     test "emits blog.post_published event" do

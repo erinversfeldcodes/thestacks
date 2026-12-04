@@ -32,7 +32,12 @@ cd "$(dirname "$0")/.." || exit 1
 # exactText on a negative makes the absence fail OPEN, the bug this whole effort fights.
 # EXACTTEXT_MAX / EXACTTEXT_ROOT override only the platform test, which points the
 # gate at a mktemp copy with a planted violation so probes never touch the real tree.
-MAX_SELECTOR_TEXT="${EXACTTEXT_MAX:-180}"
+# ⚖️ 180 → 181 on 2026-12-04: the blog editor's publish-error test asserts, as an
+# ABSENCE, that the actionable 422 guidance is gone on a non-422 failure
+# (`hasNot [ Selector.text ... ]`) — exactText on a negative fails open, so this is
+# the legitimately-new containment the header permits. The two POSITIVE copy
+# assertions in the same test use exactText and do not count.
+MAX_SELECTOR_TEXT="${EXACTTEXT_MAX:-181}"
 TESTS_ROOT="${EXACTTEXT_ROOT:-frontend/tests}"
 
 python3 - "$MAX_SELECTOR_TEXT" "$TESTS_ROOT" <<'PY'

@@ -6,6 +6,8 @@ import Expect
 import Http
 import Page.Blog.Editor as Editor exposing (Mode(..), Msg(..))
 import Test exposing (Test, describe, test)
+import Test.Html.Query as Query
+import Test.Html.Selector as Selector
 import TestHelpers
 import Types.BlogPost exposing (Visibility(..))
 import Types.RemoteData exposing (RemoteData(..))
@@ -292,4 +294,23 @@ sessionExpiryStillSettlesTheFlag =
                     , \_ -> out |> Expect.equal Editor.SessionExpired
                     ]
                     ()
+        , describe "the publish error is actionable, not generic, on a 422"
+            [ test "a 422 (title/body needed) tells the author exactly what to add" <|
+                \_ ->
+                    { editModel | publishing = Failure (Http.BadStatus 422) }
+                        |> Editor.view
+                        |> Query.fromHtml
+                        |> Query.has [ Selector.exactText "Add a title and some text before publishing." ]
+            , test "any other publish failure keeps the generic retry message" <|
+                \_ ->
+                    { editModel | publishing = Failure (Http.BadStatus 500) }
+                        |> Editor.view
+                        |> Query.fromHtml
+                        |> Expect.all
+                            [ Query.has [ Selector.exactText "Could not publish post. Please try again." ]
+                            , -- Containment (not exactText) on the ABSENCE: an exact
+                              -- negative fails open if the copy is reworded or appended.
+                              Query.hasNot [ Selector.text "Add a title and some text before publishing." ]
+                            ]
+            ]
         ]

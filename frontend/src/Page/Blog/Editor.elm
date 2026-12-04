@@ -635,6 +635,11 @@ viewFeedback model =
             _ ->
                 text ""
         , case model.publishing of
+            Failure (Http.BadStatus 422) ->
+                -- The one publish failure the author can act on: a draft can be
+                -- saved untitled, but it needs a title and some text to publish.
+                p [ class "error" ] [ text "Add a title and some text before publishing." ]
+
             Failure _ ->
                 p [ class "error" ] [ text "Could not publish post. Please try again." ]
 

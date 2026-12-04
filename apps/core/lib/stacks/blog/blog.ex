@@ -91,6 +91,7 @@ defmodule Stacks.Blog do
     with :ok <- check_ownership(post, user) do
       post
       |> post_changeset(%{published_at: DateTime.utc_now()})
+      |> validate_required([:title, :body], message: "is needed before publishing")
       |> Repo.update()
       |> tap_ok(fn published_post ->
         Events.emit_safe(%{
@@ -621,15 +622,36 @@ defmodule Stacks.Blog do
     end
   end
 
-  @post_required_fields [:user_id, :title, :body]
-  @post_optional_fields [:visibility, :visibility_group_id, :published_at, :syndicated]
+  # A draft needs only an owner. A title and body are required to PUBLISH
+  # (see publish_post/2), not to save work in progress — an author titles the
+  # piece when they are ready, not before they can save a sentence.
+  @post_required_fields [:user_id]
+  @post_optional_fields [
+    :title,
+    :body,
+    :visibility,
+    :visibility_group_id,
+    :published_at,
+    :syndicated
+  ]
 
   @doc "Changeset for creating or updating a blog post."
   def post_changeset(post, attrs) do
     post
     |> cast(attrs, @post_required_fields ++ @post_optional_fields)
+    |> blank_default(:title)
+    |> blank_default(:body)
     |> validate_required(@post_required_fields)
     |> validate_inclusion(:visibility, Visibility.audience_levels())
+  end
+
+  # The title/body columns are NOT NULL; a draft left empty stores "" rather
+  # than raising, so a missing field is an empty draft, never a 500.
+  defp blank_default(changeset, field) do
+    case get_field(changeset, field) do
+      nil -> put_change(changeset, field, "")
+      _ -> changeset
+    end
   end
 
   @assoc_required_fields [:post_id, :book_id, :source]
