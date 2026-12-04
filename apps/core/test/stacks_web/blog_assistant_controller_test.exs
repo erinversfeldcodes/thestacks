@@ -5,6 +5,7 @@ defmodule StacksWeb.BlogAssistantControllerTest do
 
   alias Core.Repo
   alias Stacks.Accounts.Guardian
+  alias Stacks.AI.MockDialogueClient
   alias Stacks.AI.TogetherClient
   alias Stacks.Discovery.MockBraveClient
   alias Stacks.GDPR.Consent
@@ -69,6 +70,44 @@ defmodule StacksWeb.BlogAssistantControllerTest do
       assert conn.resp_body =~ "event: error"
       assert conn.resp_body =~ "dialogue_unavailable"
       refute conn.resp_body =~ "event: message"
+    end
+
+    test "an UNREACHABLE dialogue backend (transport error) reads as unavailable, not a transient retry",
+         %{conn: conn} do
+      user = insert(:user)
+      Consent.grant_consent(user.id, "writing_assistant")
+      # A configured-but-DOWN Modal: the request can't reach it. This is an
+      # outage of a separate service, which must present as unavailable.
+      MockDialogueClient.put_response({:error, %Finch.TransportError{reason: :econnrefused}})
+      on_exit(&MockDialogueClient.clear/0)
+
+      conn =
+        conn
+        |> authed(user)
+        |> post("/api/blog/posts/#{Ecto.UUID.generate()}/chat", %{prompt: "hello"})
+
+      assert conn.status == 200
+      assert conn.resp_body =~ "event: error"
+      assert conn.resp_body =~ "dialogue_unavailable"
+    end
+
+    test "a 5xx FROM the dialogue service stays transient — it answered, it may recover",
+         %{conn: conn} do
+      user = insert(:user)
+      Consent.grant_consent(user.id, "writing_assistant")
+      # The service responded (with an error), which CAN be a passing blip — so
+      # it is NOT collapsed into the unavailable state; "try again" is honest.
+      MockDialogueClient.put_response({:error, {:dialogue_service_error, 503}})
+      on_exit(&MockDialogueClient.clear/0)
+
+      conn =
+        conn
+        |> authed(user)
+        |> post("/api/blog/posts/#{Ecto.UUID.generate()}/chat", %{prompt: "hello"})
+
+      assert conn.status == 200
+      assert conn.resp_body =~ "event: error"
+      refute conn.resp_body =~ "dialogue_unavailable"
     end
 
     test "a public-grounded turn streams grounded_source=public and the cited sources",
