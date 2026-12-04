@@ -6,6 +6,7 @@ module Page.Blog.Editor exposing
     , init
     , update
     , view
+    , withAssistantAvailable
     )
 
 import Api
@@ -56,6 +57,12 @@ type alias Model =
     -- Whether the writing-assistant drawer is slid open. Closed by default so
     -- the editor keeps the full width until the author summons the coach.
     , assistantOpen : Bool
+
+    -- Whether the dialogue backend is up (from `GET /api/config`). Defaults True
+    -- (fail-open); Main sets it on the page and on the late-arriving config
+    -- port. When false the input is disabled with a notice — the assistant is a
+    -- separate service and this says so before a turn is attempted.
+    , writingAssistantAvailable : Bool
     }
 
 
@@ -111,6 +118,7 @@ init mode maybeToken =
             , chatPending = Nothing
             , feedback = Dict.empty
             , assistantOpen = False
+            , writingAssistantAvailable = True
             }
 
         cmd =
@@ -156,6 +164,16 @@ init mode maybeToken =
             baseModel
     , cmd
     )
+
+
+{-| Set whether the dialogue backend is available. Main calls this when the page
+is created and again when the `writingAssistantConfig` port delivers the server's
+value a beat after boot, so an editor opened before the fetch resolved still
+reflects the truth.
+-}
+withAssistantAvailable : Bool -> Model -> Model
+withAssistantAvailable available model =
+    { model | writingAssistantAvailable = available }
 
 
 update : Msg -> Model -> Maybe Api.Credentials -> ( Model, Cmd Msg, OutMsg )
@@ -978,26 +996,48 @@ feedbackButton index rating busy =
 
 viewChatInput : Model -> Html Msg
 viewChatInput model =
-    div [ class "writing-assistant__input-row" ]
-        [ textarea
-            [ class "writing-assistant__input"
-            , value model.chatInput
-            , onInput SetChatInput
-            , placeholder "Ask for help thinking this through…"
-            , rows 2
-            ]
-            []
-        , button
-            [ class "writing-assistant__send"
-            , onClick SendChat
-            , disabled (model.chatPending /= Nothing || String.trim model.chatInput == "")
-            ]
-            [ text
-                (if model.chatPending /= Nothing then
-                    "…"
+    let
+        unavailable =
+            not model.writingAssistantAvailable
+    in
+    div []
+        [ div [ class "writing-assistant__input-row" ]
+            [ textarea
+                [ class "writing-assistant__input"
+                , value model.chatInput
+                , onInput SetChatInput
+                , placeholder
+                    (if unavailable then
+                        "The assistant is offline right now."
 
-                 else
-                    "Ask"
-                )
+                     else
+                        "Ask for help thinking this through…"
+                    )
+                , rows 2
+                , disabled unavailable
+                ]
+                []
+            , button
+                [ class "writing-assistant__send"
+                , onClick SendChat
+                , disabled (unavailable || model.chatPending /= Nothing || String.trim model.chatInput == "")
+                ]
+                [ text
+                    (if model.chatPending /= Nothing then
+                        "…"
+
+                     else
+                        "Ask"
+                    )
+                ]
             ]
+        , if unavailable then
+            -- Proactive: the separate dialogue service is down, so say so up
+            -- front rather than letting the author send a turn that can only
+            -- refuse. Drafting and publishing are unaffected.
+            p [ class "writing-assistant__hint" ]
+                [ text "The writing assistant isn't available right now — it runs as a separate service. Your draft still saves and publishes." ]
+
+          else
+            text ""
         ]

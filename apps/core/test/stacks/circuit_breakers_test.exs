@@ -106,7 +106,8 @@ defmodule Stacks.CircuitBreakersTest do
             :together_ai_fuse,
             :open_library_fuse,
             :google_books_fuse,
-            :scraper_fuse
+            :scraper_fuse,
+            :dialogue_fuse
           ] do
         remove_fuse(name)
       end
@@ -117,7 +118,8 @@ defmodule Stacks.CircuitBreakersTest do
               :together_ai_fuse,
               :open_library_fuse,
               :google_books_fuse,
-              :scraper_fuse
+              :scraper_fuse,
+              :dialogue_fuse
             ] do
           remove_fuse(name)
         end
@@ -154,6 +156,12 @@ defmodule Stacks.CircuitBreakersTest do
       assert {:error, :not_found} = :fuse.ask(:scraper_fuse, :sync)
       CircuitBreakers.install_all()
       assert :ok = :fuse.ask(:scraper_fuse, :sync)
+    end
+
+    test "install_all/0 installs :dialogue_fuse (the writing-assistant backend)" do
+      assert {:error, :not_found} = :fuse.ask(:dialogue_fuse, :sync)
+      CircuitBreakers.install_all()
+      assert :ok = :fuse.ask(:dialogue_fuse, :sync)
     end
 
     test "install_all/0 is idempotent — safe to call when fuses already installed" do

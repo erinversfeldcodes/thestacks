@@ -249,7 +249,7 @@ theRouteIsWiredToTheArrival : Test
 theRouteIsWiredToTheArrival =
     test "route_is_wired: /resend-confirmation builds the card on the confirmation-expired arrival" <|
         \() ->
-            Main.initPage { ageGatingEnabled = False, inviteOnly = False, proof = Nothing }
+            Main.initPage { ageGatingEnabled = False, inviteOnly = False, proof = Nothing, writingAssistantAvailable = True }
                 Navigation.Route.ResendConfirmation
                 "https://thestacks.test"
                 Nothing

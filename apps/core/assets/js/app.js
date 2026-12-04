@@ -463,6 +463,12 @@ if (app.ports && app.ports.ageGatingConfig) {
         if (app.ports.inviteOnlyConfig && typeof config.inviteOnly === "boolean") {
           app.ports.inviteOnlyConfig.send(config.inviteOnly);
         }
+        if (
+          app.ports.writingAssistantConfig &&
+          typeof config.writingAssistantAvailable === "boolean"
+        ) {
+          app.ports.writingAssistantConfig.send(config.writingAssistantAvailable);
+        }
       }
     })
     .catch(function () {

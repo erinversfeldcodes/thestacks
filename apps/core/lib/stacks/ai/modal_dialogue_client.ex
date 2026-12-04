@@ -35,6 +35,12 @@ defmodule Stacks.AI.ModalDialogueClient do
 
   @default_max_tokens 256
 
+  # Its own circuit breaker (separate Modal app = separate fuse). A sustained
+  # outage opens it, so turns fast-fail with `:circuit_open` instead of each one
+  # paying a transport timeout; `Stacks.CircuitBreakers.probe_dialogue/0` closes
+  # it again when the front door's `/health` recovers.
+  @fuse_name :dialogue_fuse
+
   # A Modal-served completion can pay a cold-start before it generates, so the
   # ceiling is generous — this is a bound on a hung call, not a latency budget.
   @receive_timeout_ms 300_000
@@ -42,13 +48,29 @@ defmodule Stacks.AI.ModalDialogueClient do
   @impl true
   @spec complete(String.t(), keyword()) :: {:ok, String.t()} | {:error, term()}
   def complete(prompt, opts \\ []) when is_binary(prompt) do
-    # ⚠️ Checked BEFORE the request, mirroring `Stacks.AI.Client`: the
-    # generation step the writing assistant documents as "budget-gated" must
-    # still refuse over budget once the dialogue is served from Modal rather
-    # than Together. A spent budget is not a transient fault, so the caller gets
-    # a distinct reason it can tell apart from a retryable one.
+    # Fast-fail an open circuit before spending anything. Then the budget check,
+    # mirroring `Stacks.AI.Client`: the generation step the writing assistant
+    # documents as "budget-gated" must still refuse over budget once the
+    # dialogue is served from Modal. Both are distinct, non-retryable reasons.
+    with :ok <- check_fuse(),
+         :ok <- check_budget() do
+      request(prompt, opts)
+    end
+  end
+
+  defp check_fuse do
+    case :fuse.ask(@fuse_name, :sync) do
+      :ok -> :ok
+      :blown -> {:error, :circuit_open}
+      # Not installed (e.g. a unit test without the breaker supervisor) — treat
+      # as closed rather than failing on absent infrastructure.
+      {:error, :not_found} -> :ok
+    end
+  end
+
+  defp check_budget do
     case Budget.check_budget(:modal) do
-      :ok -> request(prompt, opts)
+      :ok -> :ok
       {:error, _limit} -> {:error, :budget_exceeded}
     end
   end
@@ -91,9 +113,20 @@ defmodule Stacks.AI.ModalDialogueClient do
     record_cost()
 
     case result do
-      {:ok, %Finch.Response{status: 200, body: resp_body}} -> parse_success(resp_body)
-      {:ok, %Finch.Response{status: status, body: resp_body}} -> parse_error(status, resp_body)
-      {:error, reason} -> {:error, reason}
+      {:ok, %Finch.Response{status: 200, body: resp_body}} ->
+        parse_success(resp_body)
+
+      {:ok, %Finch.Response{status: status, body: resp_body}} ->
+        # The front door answered but the GPU dispatch failed. One is a blip;
+        # sustained 5xx is an outage, so melt — five within the window opens the
+        # circuit and subsequent turns fast-fail as unavailable.
+        Stacks.CircuitBreakers.melt(@fuse_name)
+        parse_error(status, resp_body)
+
+      {:error, reason} ->
+        # Unreachable front door (transport error / timeout). Same melt path.
+        Stacks.CircuitBreakers.melt(@fuse_name)
+        {:error, reason}
     end
   end
 

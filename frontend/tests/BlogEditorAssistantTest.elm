@@ -101,6 +101,7 @@ modelWith chatLog =
     , chatPending = Nothing
     , feedback = Dict.empty
     , assistantOpen = True
+    , writingAssistantAvailable = True
     }
 
 
@@ -142,6 +143,34 @@ suite =
                     |> Query.fromHtml
                     |> Query.has
                         [ Selector.exactText "The writing assistant isn't available right now — it runs as a separate service." ]
+        , test "when the backend is unavailable, the input is DISABLED and a notice explains why (proactive)" <|
+            \_ ->
+                let
+                    model =
+                        modelWith []
+                in
+                { model | writingAssistantAvailable = False }
+                    |> Editor.view
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.has
+                            [ Selector.exactText "The writing assistant isn't available right now — it runs as a separate service. Your draft still saves and publishes." ]
+                        , Query.has [ Selector.class "writing-assistant__input", Selector.disabled True ]
+                        ]
+        , test "when the backend is available, the input is enabled and there is no offline notice" <|
+            \_ ->
+                let
+                    model =
+                        modelWith []
+                in
+                { model | writingAssistantAvailable = True }
+                    |> Editor.view
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.has [ Selector.class "writing-assistant__input", Selector.disabled False ]
+                        , Query.hasNot
+                            [ Selector.exactText "The writing assistant isn't available right now — it runs as a separate service. Your draft still saves and publishes." ]
+                        ]
         , test "a grounded turn wears the grounded badge, not agreeable filler" <|
             \_ ->
                 modelWith [ { prompt = "What was the weather?", reply = Ok groundedTurn } ]

@@ -47,7 +47,8 @@ defmodule Stacks.CircuitBreakers do
     nominatim_fuse: @standard_spec,
     neon_fuse: @standard_spec,
     resend_fuse: @standard_spec,
-    log_shipper_fuse: @standard_spec
+    log_shipper_fuse: @standard_spec,
+    dialogue_fuse: @standard_spec
   ]
 
   @probes %{
@@ -62,7 +63,8 @@ defmodule Stacks.CircuitBreakers do
     nominatim_fuse: &__MODULE__.probe_nominatim/0,
     neon_fuse: &__MODULE__.probe_neon/0,
     resend_fuse: &__MODULE__.probe_resend/0,
-    log_shipper_fuse: &__MODULE__.probe_log_shipper/0
+    log_shipper_fuse: &__MODULE__.probe_log_shipper/0,
+    dialogue_fuse: &__MODULE__.probe_dialogue/0
   }
 
   @doc "Start the circuit breaker installer as a supervised process."
@@ -207,6 +209,19 @@ defmodule Stacks.CircuitBreakers do
   def probe_vision do
     base_url = Application.get_env(:core, :vision_service_url, "http://localhost:8000")
     probe_http_get("#{base_url}/health")
+  end
+
+  @doc false
+  # The writing-assistant dialogue model runs on its OWN Modal app, so it has its
+  # own fuse and its own health probe — a `GET /health` that does NOT run a
+  # generation (no GPU, no corpus text), so an active probe never warms the
+  # scale-to-zero container or touches the author's writing.
+  @spec probe_dialogue() :: :ok | {:error, term()}
+  def probe_dialogue do
+    case Application.get_env(:core, :dialogue_service_url) do
+      url when is_binary(url) and url != "" -> probe_http_get("#{url}/health")
+      _ -> {:error, :dialogue_service_url_not_configured}
+    end
   end
 
   @doc false

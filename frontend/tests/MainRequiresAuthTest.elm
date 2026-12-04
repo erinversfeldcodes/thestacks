@@ -247,7 +247,7 @@ allRoutes =
 
 config : Main.AppConfig
 config =
-    { ageGatingEnabled = False, inviteOnly = False, proof = Nothing }
+    { ageGatingEnabled = False, inviteOnly = False, proof = Nothing, writingAssistantAvailable = True }
 
 
 matrixTest : ( String, Route ) -> Test

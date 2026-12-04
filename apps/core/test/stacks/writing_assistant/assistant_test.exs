@@ -61,6 +61,20 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     assert {:error, :dialogue_unavailable} = Assistant.respond(user.id, "Write my next chapter.")
   end
 
+  test "a blown dialogue circuit is unavailable even when a backend is configured" do
+    user = insert(:user)
+
+    # Configured (the test mock) but its circuit has opened under a sustained
+    # outage. Melt past the standard threshold, then restore for other tests.
+    for _ <- 1..10, do: Stacks.CircuitBreakers.melt(:dialogue_fuse)
+    on_exit(fn -> :fuse.reset(:dialogue_fuse) end)
+
+    refute Assistant.dialogue_available?()
+
+    assert {:error, :dialogue_unavailable} =
+             Assistant.respond(user.id, "What were the moors like?")
+  end
+
   test "a ghost-writing request is refused before the model is called" do
     user = insert(:user)
 

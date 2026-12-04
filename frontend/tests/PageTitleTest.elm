@@ -83,12 +83,12 @@ readerAuth =
 
 ageGatingOff : Main.AppConfig
 ageGatingOff =
-    { ageGatingEnabled = False, inviteOnly = False, proof = Nothing }
+    { ageGatingEnabled = False, inviteOnly = False, proof = Nothing, writingAssistantAvailable = True }
 
 
 ageGatingOn : Main.AppConfig
 ageGatingOn =
-    { ageGatingEnabled = True, inviteOnly = False, proof = Nothing }
+    { ageGatingEnabled = True, inviteOnly = False, proof = Nothing, writingAssistantAvailable = True }
 
 
 {-| Build a page exactly the way the shell does, so a test cannot assert about a

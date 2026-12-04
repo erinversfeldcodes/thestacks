@@ -147,13 +147,25 @@ defmodule Stacks.WritingAssistant.Assistant do
   end
 
   @doc """
-      Whether the writing assistant can answer at all: true only when a real
-      dialogue backend is configured (`DIALOGUE_PROVIDER=modal` in production,
-      the mock in `:test`). There is no Together/gpt-oss fallback, so an
-      unconfigured deploy is honestly unavailable rather than quietly broken.
+      Whether the writing assistant can answer at all: a real dialogue backend
+      is configured (`DIALOGUE_PROVIDER=modal` in production, the mock in
+      `:test`) AND its circuit is closed. There is no Together/gpt-oss fallback,
+      so an unconfigured deploy — or one whose Modal backend is in a sustained
+      outage (the `:dialogue_fuse` has blown) — is honestly unavailable rather
+      than quietly broken or hanging on every turn.
   """
   @spec dialogue_available?() :: boolean()
-  def dialogue_available?, do: not is_nil(dialogue_client())
+  def dialogue_available?, do: not is_nil(dialogue_client()) and dialogue_circuit_closed?()
+
+  defp dialogue_circuit_closed? do
+    case :fuse.ask(:dialogue_fuse, :sync) do
+      :ok -> true
+      :blown -> false
+      # Not installed (a unit test without the breaker supervisor): the circuit
+      # is not a reason to call a configured backend unavailable.
+      {:error, :not_found} -> true
+    end
+  end
 
   # Records what the turn DID, never what it said — a prompt hash plus the
   # outcome, grounding, span COUNT and latency. Best-effort (`TurnLog.record`

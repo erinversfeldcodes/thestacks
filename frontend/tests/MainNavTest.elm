@@ -451,6 +451,17 @@ suite =
                     Main.decodeConfig (Encode.string "not-an-object")
                         |> .ageGatingEnabled
                         |> Expect.equal False
+            , test "decodes writingAssistantAvailable: false" <|
+                \() ->
+                    Main.decodeConfig
+                        (Encode.object [ ( "writingAssistantAvailable", Encode.bool False ) ])
+                        |> .writingAssistantAvailable
+                        |> Expect.equal False
+            , test "defaults writingAssistantAvailable to True when absent (fail OPEN)" <|
+                \() ->
+                    Main.decodeConfig (Encode.object [])
+                        |> .writingAssistantAvailable
+                        |> Expect.equal True
             ]
         , describe "loginEffects (fresh login mirrors init)"
             [ test "fetches placements so onboarding can trigger for a placement-free user" <|

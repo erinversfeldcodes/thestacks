@@ -235,7 +235,7 @@ consumedByABounce =
         \() ->
             let
                 bouncedPage =
-                    Main.initPage { ageGatingEnabled = False, inviteOnly = False, proof = Nothing }
+                    Main.initPage { ageGatingEnabled = False, inviteOnly = False, proof = Nothing, writingAssistantAvailable = True }
                         Navigation.Route.Library
                         "https://thestacks.test"
                         Nothing

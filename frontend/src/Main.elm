@@ -170,6 +170,15 @@ boot default (`True`) stands — a config blip must not reopen registration.
 port inviteOnlyConfig : (Bool -> msg) -> Sub msg
 
 
+{-| Third server-config flag, same channel shape. app.js sends the resolved
+`writingAssistantAvailable` boolean from the same `GET /api/config` fetch; on ANY
+failure it sends nothing and the fail-OPEN boot default (`True`) stands — the
+per-turn refusal is the real backstop, so a config blip must not hide a working
+assistant.
+-}
+port writingAssistantConfig : (Bool -> msg) -> Sub msg
+
+
 {-| Browser connectivity: `app.js` forwards the window online/offline
 events plus one send at boot (a tab opened offline must not be told it is
 connected). The shell answers this once, centrally — like session expiry —
@@ -603,6 +612,11 @@ type alias AppConfig =
     -- rather than as an eighth `initPage` parameter because every page that
     -- needs it needs it for the same reason the config is passed at all.
     , proof : Maybe String
+
+    -- Whether the writing-assistant dialogue backend is up. Fail-OPEN (see the
+    -- default + decoder): the editor only uses it to show the panel as disabled
+    -- up front; a turn still refuses cleanly if the backend is actually down.
+    , writingAssistantAvailable : Bool
     }
 
 
@@ -620,6 +634,11 @@ defaultConfig =
     -- invite panel, which an open-registration deployment replaces almost
     -- immediately.
     , inviteOnly = True
+
+    -- Fail OPEN: assume the assistant is available until the server says
+    -- otherwise. The editor's per-turn handling reports a real outage honestly,
+    -- so a missing/blipped config must not hide a working feature.
+    , writingAssistantAvailable = True
     }
 
 
@@ -628,7 +647,7 @@ defaultConfig =
 -}
 configDecoder : Decode.Decoder AppConfig
 configDecoder =
-    Decode.map3 AppConfig
+    Decode.map4 AppConfig
         (Decode.oneOf
             [ Decode.field "ageGatingEnabled" Decode.bool
             , Decode.succeed False
@@ -640,6 +659,11 @@ configDecoder =
             ]
         )
         (Decode.maybe (Decode.field "csrfToken" Decode.string))
+        (Decode.oneOf
+            [ Decode.field "writingAssistantAvailable" Decode.bool
+            , Decode.succeed True
+            ]
+        )
 
 
 {-| Read the runtime config from the boot flags, falling back to
@@ -1443,14 +1467,18 @@ initPageAuthenticated config route origin maybeAuth adminToken maybePreviousRout
                 ( editorModel, editorCmd ) =
                     BlogEditor.init BlogEditor.New maybeToken
             in
-            ( PageBlogEditor editorModel, Cmd.map BlogEditorMsg editorCmd )
+            ( PageBlogEditor (BlogEditor.withAssistantAvailable config.writingAssistantAvailable editorModel)
+            , Cmd.map BlogEditorMsg editorCmd
+            )
 
         BlogEdit postId ->
             let
                 ( editorModel, editorCmd ) =
                     BlogEditor.init (BlogEditor.Edit postId) maybeToken
             in
-            ( PageBlogEditor editorModel, Cmd.map BlogEditorMsg editorCmd )
+            ( PageBlogEditor (BlogEditor.withAssistantAvailable config.writingAssistantAvailable editorModel)
+            , Cmd.map BlogEditorMsg editorCmd
+            )
 
         Route.BlogPost postId ->
             let
@@ -2036,6 +2064,7 @@ type Msg
     | TokenRefreshed (Result Http.Error Api.AuthResponse)
     | AgeGatingConfigReceived Bool
     | InviteOnlyConfigReceived Bool
+    | WritingAssistantConfigReceived Bool
     | ConnectivityChanged Bool
     | SignOutAnswered (Result Http.Error ())
     | SessionAlreadyGone
@@ -3359,6 +3388,26 @@ update msg model =
             in
             ( { model | config = { config | ageGatingEnabled = enabled } }, Cmd.none )
 
+        WritingAssistantConfigReceived available ->
+            let
+                config =
+                    model.config
+
+                page =
+                    case model.page of
+                        PageBlogEditor editorModel ->
+                            PageBlogEditor (BlogEditor.withAssistantAvailable available editorModel)
+
+                        other ->
+                            other
+            in
+            ( { model
+                | config = { config | writingAssistantAvailable = available }
+                , page = page
+              }
+            , Cmd.none
+            )
+
         ConnectivityChanged isOnline ->
             let
                 connectivity =
@@ -3737,6 +3786,7 @@ subscriptions model =
         , onLoginTransitionComplete (\_ -> ArrivalSettled)
         , ageGatingConfig AgeGatingConfigReceived
         , inviteOnlyConfig InviteOnlyConfigReceived
+        , writingAssistantConfig WritingAssistantConfigReceived
         , connectivityChanged ConnectivityChanged
 
         -- ⛔ The cross-tab logout, rebuilt on the only signal a cookie session
