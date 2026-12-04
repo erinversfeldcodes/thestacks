@@ -8912,6 +8912,11 @@ h4 {
     border-color: var(--accent);
 }
 
+.writing-assistant__input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 .writing-assistant__send {
     padding: var(--space-3) var(--space-5);
     font-family: var(--font-body);

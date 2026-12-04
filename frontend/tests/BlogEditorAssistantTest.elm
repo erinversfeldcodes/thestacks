@@ -102,6 +102,7 @@ modelWith chatLog =
     , feedback = Dict.empty
     , assistantOpen = True
     , writingAssistantAvailable = True
+    , restoredCount = 0
     }
 
 
@@ -142,7 +143,7 @@ suite =
                     |> Editor.view
                     |> Query.fromHtml
                     |> Query.has
-                        [ Selector.exactText "The writing assistant isn't available right now — it runs as a separate service." ]
+                        [ Selector.exactText "The writing assistant is offline right now." ]
         , test "when the backend is unavailable, the input is DISABLED and a notice explains why (proactive)" <|
             \_ ->
                 let
@@ -154,7 +155,7 @@ suite =
                     |> Query.fromHtml
                     |> Expect.all
                         [ Query.has
-                            [ Selector.exactText "The writing assistant isn't available right now — it runs as a separate service. Your draft still saves and publishes." ]
+                            [ Selector.exactText "The writing assistant is offline right now — your draft still saves and publishes." ]
                         , Query.has [ Selector.class "writing-assistant__input", Selector.disabled True ]
                         ]
         , test "when the backend is available, the input is enabled and there is no offline notice" <|
@@ -169,7 +170,7 @@ suite =
                     |> Expect.all
                         [ Query.has [ Selector.class "writing-assistant__input", Selector.disabled False ]
                         , Query.hasNot
-                            [ Selector.exactText "The writing assistant isn't available right now — it runs as a separate service. Your draft still saves and publishes." ]
+                            [ Selector.exactText "The writing assistant is offline right now — your draft still saves and publishes." ]
                         ]
         , test "a grounded turn wears the grounded badge, not agreeable filler" <|
             \_ ->
@@ -226,6 +227,17 @@ suite =
                         , Query.has [ Selector.exactText "Useful" ]
                         , Query.has [ Selector.exactText "Not useful" ]
                         ]
+        , test "a RESTORED turn (prior session) shows NO rating controls — rating would mis-attribute" <|
+            \_ ->
+                let
+                    base =
+                        modelWith [ { prompt = "earlier question", reply = Ok groundedTurn } ]
+                in
+                -- restoredCount = 1 marks that single turn as restored/read-only.
+                { base | restoredCount = 1 }
+                    |> Editor.view
+                    |> Query.fromHtml
+                    |> Query.hasNot [ Selector.class "writing-assistant__feedback-button" ]
         , test "a turn already rated shows a quiet acknowledgement, not the buttons" <|
             \_ ->
                 let

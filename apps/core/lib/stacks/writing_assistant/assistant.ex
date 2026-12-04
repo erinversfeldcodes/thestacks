@@ -26,7 +26,7 @@ defmodule Stacks.WritingAssistant.Assistant do
       what makes passing mean something.
   """
 
-  alias Stacks.AI.{Budget, Client, TogetherClient}
+  alias Stacks.AI.{Budget, Client}
 
   alias Stacks.WritingAssistant.{
     OutputGate,
@@ -58,10 +58,12 @@ defmodule Stacks.WritingAssistant.Assistant do
   # write-request is still conservatively refused, which is a safe no-nudge.
   @nudge_framing "Here is what I am working on. Ask me ONE Socratic question — grounded in my own earlier writing — that would help me think it through myself. Do not answer the question, and do not produce any of the text yourself.\n\nWhat I have so far:\n"
 
+  # The generation CLIENT is deliberately absent here: it is config-selected and
+  # may be nil (unconfigured = unavailable), which `dialogue_available?/0` owns.
+  # These are the always-present gate modules the generation path runs through.
   @preconditions [
     {SafetyPass, :check_request, 1},
     {Retrieval, :retrieve, 3},
-    {TogetherClient, :complete, 2},
     {Budget, :check_budget, 1},
     {OutputGate, :verbatim, 3},
     {OutputGate, :faithfulness, 2}

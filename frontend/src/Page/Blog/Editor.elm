@@ -63,6 +63,12 @@ type alias Model =
     -- port. When false the input is disabled with a notice — the assistant is a
     -- separate service and this says so before a turn is attempted.
     , writingAssistantAvailable : Bool
+
+    -- How many turns at the front of `chatLog` were RESTORED from a prior
+    -- session (prepended by `HistoryLoaded`). They are read-only: rating one
+    -- would post feedback against the current session under the wrong index, so
+    -- the panel shows no rating controls for the first `restoredCount` turns.
+    , restoredCount : Int
     }
 
 
@@ -119,6 +125,7 @@ init mode maybeToken =
             , feedback = Dict.empty
             , assistantOpen = False
             , writingAssistantAvailable = True
+            , restoredCount = 0
             }
 
         cmd =
@@ -483,11 +490,13 @@ update msg model maybeToken =
 
         HistoryLoaded (Ok turns) ->
             -- Restored exchanges go BEFORE anything sent this session, so the
-            -- panel reads oldest-first when a draft is reopened.
+            -- panel reads oldest-first when a draft is reopened. They are marked
+            -- read-only (restoredCount) so no rating control is shown for them.
             ( { model
                 | chatLog =
                     List.map (\t -> { prompt = t.prompt, reply = Ok t.turn }) turns
                         ++ model.chatLog
+                , restoredCount = List.length turns
               }
             , Cmd.none
             , NoOut
@@ -740,17 +749,27 @@ viewChatLog model =
     in
     case ( model.chatLog, model.chatPending ) of
         ( [], Nothing ) ->
-            p [ class "writing-assistant__empty" ]
-                [ text "Ask a question and I'll help you work it out — I coach, I won't write it for you." ]
+            if model.writingAssistantAvailable then
+                p [ class "writing-assistant__empty" ]
+                    [ text "Ask a question and I'll help you work it out — I coach, I won't write it for you." ]
+
+            else
+                -- The offline notice under the disabled input carries the
+                -- message; a cheerful invite above it would contradict it.
+                text ""
 
         _ ->
             div [ class "writing-assistant__log" ]
-                (List.indexedMap (viewExchange model.feedback) model.chatLog ++ pending)
+                (List.indexedMap (viewExchange model.restoredCount model.feedback) model.chatLog ++ pending)
 
 
-viewExchange : Dict Int (RemoteData Http.Error ()) -> Int -> ChatExchange -> Html Msg
-viewExchange feedback index exchange =
-    viewExchangeRow exchange.prompt (viewReply index feedback exchange.reply)
+{-| `restoredCount` marks the first N turns as restored-from-history: read-only,
+so `viewReply` is told they are not rateable (rating would post against the
+current session under a shifted index).
+-}
+viewExchange : Int -> Dict Int (RemoteData Http.Error ()) -> Int -> ChatExchange -> Html Msg
+viewExchange restoredCount feedback index exchange =
+    viewExchangeRow exchange.prompt (viewReply (index >= restoredCount) index feedback exchange.reply)
 
 
 viewExchangeRow : String -> Html Msg -> Html Msg
@@ -767,11 +786,11 @@ viewThinking =
         [ text "Thinking…" ]
 
 
-viewReply : Int -> Dict Int (RemoteData Http.Error ()) -> Result Http.Error Api.ChatTurn -> Html Msg
-viewReply index feedback reply =
+viewReply : Bool -> Int -> Dict Int (RemoteData Http.Error ()) -> Result Http.Error Api.ChatTurn -> Html Msg
+viewReply rateable index feedback reply =
     case reply of
         Ok turn ->
-            viewTurn index feedback turn
+            viewTurn rateable index feedback turn
 
         Err (Http.BadStatus 403) ->
             -- The chat is consent-gated; a 403 here is `consent_required`, not a
@@ -780,10 +799,10 @@ viewReply index feedback reply =
                 [ text "The writing assistant needs your consent — enable it in your privacy settings, then ask again." ]
 
         Err (Http.BadBody "dialogue_unavailable") ->
-            -- The dialogue backend is a separate service that isn't running
-            -- (not deployed, or down). "Try again" would be a lie, so say so.
+            -- The backend is down (not deployed, or a sustained outage). "Try
+            -- again" would be a lie, so say it's offline instead.
             div [ class "writing-assistant__bubble writing-assistant__bubble--error" ]
-                [ text "The writing assistant isn't available right now — it runs as a separate service." ]
+                [ text "The writing assistant is offline right now." ]
 
         Err _ ->
             div [ class "writing-assistant__bubble writing-assistant__bubble--error" ]
@@ -796,14 +815,14 @@ line it won't cross, which is the anti-sycophantic point. A real answer carries
 an honest grounding badge — straight off the server's `grounded` flag, which it
 does not get to overstate — and its retrieved citation spans.
 -}
-viewTurn : Int -> Dict Int (RemoteData Http.Error ()) -> Api.ChatTurn -> Html Msg
-viewTurn index feedback turn =
+viewTurn : Bool -> Int -> Dict Int (RemoteData Http.Error ()) -> Api.ChatTurn -> Html Msg
+viewTurn rateable index feedback turn =
     case turn.refused of
         Just reason ->
             div [ class "writing-assistant__bubble writing-assistant__bubble--boundary" ]
                 [ p [ class "writing-assistant__boundary-label" ] [ text (refusalLabel reason) ]
                 , p [ class "writing-assistant__response" ] [ text turn.response ]
-                , viewFeedbackRow index feedback
+                , viewFeedbackRow rateable index feedback
                 ]
 
         Nothing ->
@@ -811,7 +830,7 @@ viewTurn index feedback turn =
                 [ p [ class "writing-assistant__response" ] [ text turn.response ]
                 , viewGrounding turn
                 , viewCitations turn
-                , viewFeedbackRow index feedback
+                , viewFeedbackRow rateable index feedback
                 ]
 
 
@@ -945,9 +964,23 @@ viewPublicSource source =
 {-| Per-turn feedback: usefulness, not enjoyment. Two buttons, no comment box
 (friction the design deliberately omits). One rating settles the row to a quiet
 acknowledgement; a failed send leaves the buttons live to retry.
+
+`rateable` is False for turns restored from a prior session: rating one would
+post against the current session under a shifted index, so those turns carry no
+controls (they were already rateable when they were live).
+
 -}
-viewFeedbackRow : Int -> Dict Int (RemoteData Http.Error ()) -> Html Msg
-viewFeedbackRow index feedback =
+viewFeedbackRow : Bool -> Int -> Dict Int (RemoteData Http.Error ()) -> Html Msg
+viewFeedbackRow rateable index feedback =
+    if not rateable then
+        text ""
+
+    else
+        viewRateableFeedbackRow index feedback
+
+
+viewRateableFeedbackRow : Int -> Dict Int (RemoteData Http.Error ()) -> Html Msg
+viewRateableFeedbackRow index feedback =
     case Dict.get index feedback of
         Just (Success ()) ->
             p [ class "writing-assistant__feedback-thanks" ]
@@ -1036,7 +1069,7 @@ viewChatInput model =
             -- front rather than letting the author send a turn that can only
             -- refuse. Drafting and publishing are unaffected.
             p [ class "writing-assistant__hint" ]
-                [ text "The writing assistant isn't available right now — it runs as a separate service. Your draft still saves and publishes." ]
+                [ text "The writing assistant is offline right now — your draft still saves and publishes." ]
 
           else
             text ""

@@ -54,9 +54,18 @@ defmodule Core.Repo.Migrations.CreateAssistantConversationTurns do
       timestamps(type: :timestamptz, inserted_at: :created_at)
     end
 
-    create index(:assistant_conversation_turns, [:user_id], prefix: "op")
+    # Index the post_id FK: Blog.delete_post/2 and account deletion both cascade
+    # by post_id, and list_for_post reads by post. A user-only index is NOT added
+    # — the composite below leads with user_id, so it already serves the purge
+    # worker's delete-by-user and the user-FK cascade (leftmost prefix).
+    create index(:assistant_conversation_turns, [:post_id], prefix: "op")
 
-    create index(:assistant_conversation_turns, [:user_id, :post_id, :turn_index], prefix: "op")
+    # UNIQUE so a turn_index collision (a double-submit/retry racing next_index's
+    # count(*)) fails loudly — caught by ChatHistory.record's best-effort rescue
+    # — rather than storing two turns at the same index with ambiguous order.
+    create unique_index(:assistant_conversation_turns, [:user_id, :post_id, :turn_index],
+             prefix: "op"
+           )
 
     create constraint(:assistant_conversation_turns, :turn_index_non_negative,
              check: "turn_index >= 0",

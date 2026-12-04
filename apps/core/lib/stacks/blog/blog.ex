@@ -86,7 +86,7 @@ defmodule Stacks.Blog do
       Only the post owner may publish. Emits `blog.post_published`.
   """
   @spec publish_post(Post.t(), Stacks.Accounts.User.t()) ::
-          {:ok, Post.t()} | {:error, atom()}
+          {:ok, Post.t()} | {:error, Ecto.Changeset.t() | atom()}
   def publish_post(%Post{} = post, user) do
     with :ok <- check_ownership(post, user) do
       post

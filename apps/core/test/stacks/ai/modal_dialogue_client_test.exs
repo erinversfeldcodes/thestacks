@@ -148,6 +148,50 @@ defmodule Stacks.AI.ModalDialogueClientTest do
     end
   end
 
+  describe "complete/2 — the :dialogue_fuse circuit breaker" do
+    setup do
+      original_url = Application.get_env(:core, :dialogue_service_url)
+      test_pid = self()
+
+      {:ok, server} =
+        Bandit.start_link(plug: {__MODULE__.StubDialogue, test_pid}, port: 0, startup_log: false)
+
+      {:ok, {_addr, port}} = ThousandIsland.listener_info(server)
+      Application.put_env(:core, :dialogue_service_url, "http://127.0.0.1:#{port}")
+      :fuse.reset(:dialogue_fuse)
+
+      on_exit(fn ->
+        Application.put_env(:core, :dialogue_service_url, original_url)
+        :fuse.reset(:dialogue_fuse)
+      end)
+
+      :ok
+    end
+
+    test "a sustained 5xx opens the circuit; subsequent calls fast-fail with :circuit_open" do
+      __MODULE__.StubDialogue.respond(503, %{"error" => "gpu unavailable"})
+
+      # Each 5xx melts; past the standard 5/60s threshold the circuit opens and
+      # further calls short-circuit before the request.
+      for _ <- 1..8, do: ModalDialogueClient.complete("p", [])
+
+      assert :blown = :fuse.ask(:dialogue_fuse, :sync)
+      assert {:error, :circuit_open} = ModalDialogueClient.complete("p", [])
+    end
+
+    test "a repeated 4xx does NOT open the circuit — a deterministic client error must not melt" do
+      __MODULE__.StubDialogue.respond(400, %{"error" => "bad request"})
+
+      for _ <- 1..10, do: ModalDialogueClient.complete("p", [])
+
+      assert :ok = :fuse.ask(:dialogue_fuse, :sync)
+
+      # Still surfaces the service error itself, not a masquerading :circuit_open.
+      assert {:error, {:dialogue_service_error, 400, "bad request"}} =
+               ModalDialogueClient.complete("p", [])
+    end
+  end
+
   defmodule StubDialogue do
     @moduledoc false
     # A real HTTP endpoint so the 200 and non-200 branches of complete/2 run for

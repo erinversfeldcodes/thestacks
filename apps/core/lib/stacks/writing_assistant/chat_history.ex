@@ -4,10 +4,11 @@ defmodule Stacks.WritingAssistant.ChatHistory do
       reader who leaves a draft and comes back sees the chat they had about it.
 
       The turns are `ConversationTurn` rows — `prompt`/`response` encrypted at
-      rest and decrypted on read for the owner inside `Scope.with_user/2`. See
-      `ConversationTurn` for the §4b reversal this enables. Recording is
-      best-effort: a failure to persist history never changes the turn the
-      reader just saw.
+      rest and decrypted on read inside `Scope.with_user/2`. Reads are scoped to
+      the owner by the `user_id` query predicate, not by a row-level-security
+      policy (this table carries none). See `ConversationTurn` for the §4b
+      reversal this enables. Recording is best-effort: a failure to persist
+      history never changes the turn the reader just saw.
   """
 
   require Logger
@@ -20,10 +21,14 @@ defmodule Stacks.WritingAssistant.ChatHistory do
 
   @doc """
       Persist one answered turn for a draft. `prompt` is the author's message
-      and `result` is the map `Assistant.respond/3` returns. Best-effort:
-      returns `{:ok, turn}` or `:error`, never raises.
+      and `result` is the map `Assistant.respond/3` returns. Best-effort and
+      never raises: returns `{:ok, turn}`, `{:error, changeset}` on a validation
+      failure, or `:error` when an unexpected error (e.g. an FK constraint) is
+      rescued — which also emits `[:stacks, :writing_assistant, :history_write_failed]`
+      so a persistently-failing writer is observable rather than silent.
   """
-  @spec record(binary(), binary(), String.t(), map()) :: {:ok, ConversationTurn.t()} | :error
+  @spec record(binary(), binary(), String.t(), map()) ::
+          {:ok, ConversationTurn.t()} | {:error, Ecto.Changeset.t()} | :error
   def record(user_id, post_id, prompt, result) do
     Scope.with_user(user_id, fn ->
       %ConversationTurn{}
@@ -42,6 +47,7 @@ defmodule Stacks.WritingAssistant.ChatHistory do
     end)
   rescue
     error ->
+      :telemetry.execute([:stacks, :writing_assistant, :history_write_failed], %{count: 1}, %{})
       Logger.warning("ChatHistory.record failed, history not persisted: #{inspect(error)}")
       :error
   end

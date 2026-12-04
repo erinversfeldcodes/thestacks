@@ -116,15 +116,24 @@ defmodule Stacks.AI.ModalDialogueClient do
       {:ok, %Finch.Response{status: 200, body: resp_body}} ->
         parse_success(resp_body)
 
-      {:ok, %Finch.Response{status: status, body: resp_body}} ->
+      {:ok, %Finch.Response{status: status, body: resp_body}} when status >= 500 ->
         # The front door answered but the GPU dispatch failed. One is a blip;
         # sustained 5xx is an outage, so melt — five within the window opens the
         # circuit and subsequent turns fast-fail as unavailable.
         Stacks.CircuitBreakers.melt(@fuse_name)
         parse_error(status, resp_body)
 
+      {:ok, %Finch.Response{status: status, body: resp_body}} ->
+        # A 4xx is a DETERMINISTIC request error (HMAC clock-skew → 401, an
+        # over-long prompt → 400). It will not pass on retry and is not an
+        # outage, so it must NOT melt — a repeated bad request opening the
+        # circuit would take the assistant down for EVERY user. Parse it (the
+        # reason still surfaces) but leave the fuse closed. Mirrors the vision
+        # client, which melts only on transient/5xx, not deterministic 4xx.
+        parse_error(status, resp_body)
+
       {:error, reason} ->
-        # Unreachable front door (transport error / timeout). Same melt path.
+        # Unreachable front door (transport error / timeout) — an outage. Melt.
         Stacks.CircuitBreakers.melt(@fuse_name)
         {:error, reason}
     end

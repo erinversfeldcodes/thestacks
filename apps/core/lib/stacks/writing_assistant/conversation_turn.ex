@@ -9,7 +9,10 @@ defmodule Stacks.WritingAssistant.ConversationTurn do
       §4b keeps the corpus and the diagnostic turn log text-free, but resuming a
       coaching conversation needs the turns. The reversal stays inside §4b's
       machinery — `prompt`/`response` are Cloak-encrypted at rest
-      (`Stacks.EncryptedBinary`), decrypt-on-read for the owner only.
+      (`Stacks.EncryptedBinary`) and decrypt on read. Reads are scoped to the
+      owner by the `user_id` query predicate (see `ChatHistory`), NOT by a
+      row-level-security policy — this table carries none, like the rest of the
+      writing-assistant family.
 
       GDPR: PERSONAL + SENSITIVE, user-scoped. Erased on ACCOUNT deletion via the
       `user_id` FK (ON DELETE CASCADE, reached by `Stacks.GDPR.Deletion`), on
