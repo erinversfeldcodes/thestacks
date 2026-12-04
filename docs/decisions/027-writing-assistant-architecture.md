@@ -201,8 +201,13 @@ widens from two states to three, and the UI keeps them visually distinct:
 3. **Ungrounded** — neither arm bore on the query; the gold "a question, not a
    verdict" caveat. Unchanged.
 
-**The seam.** Reuse `Stacks.Discovery.SearXNGClient.search/2` (behaviour-mockable,
-Brave fallback, circuit-breakered). The arm runs in parallel to §4a's
+**The seam.** Reuse the stack's web search at the discovery stack's precedence —
+`Stacks.Discovery.BraveClient` (a keyed API, reliable from a datacenter IP)
+PRIMARY, `SearXNGClient` fallback only when Brave errors or is over budget. This
+is load-bearing: SearXNG's scraping engines are bot-detected from Fly's IPs
+(DuckDuckGo CAPTCHAs, Bing returns unrelated junk), so a SearXNG-only arm grounds
+turns in garbage; the keyed Brave API is the real-results path. Both clients are
+behaviour-mockable and circuit-breakered. The arm runs in parallel to §4a's
 `Retrieval.retrieve`, inside `Assistant.respond`, and returns `{title, url,
 snippet}` results that become both the dialogue's public context and the turn's
 cited sources. Consent-gated on `writing_assistant`; metered under the budget

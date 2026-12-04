@@ -19,7 +19,7 @@ defmodule Stacks.WritingAssistant.AssistantTest do
 
   alias Core.Repo
   alias Stacks.AI.MockDialogueClient
-  alias Stacks.Discovery.MockSearxngClient
+  alias Stacks.Discovery.MockBraveClient
   alias Stacks.WritingAssistant.{Assistant, Embedding, MockFetcher, RetrievalLog, TurnLog}
 
   # The seeded chunk's vector matches the mock /embed query vector (all 0.5), so
@@ -175,7 +175,7 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     test "an empty corpus grounds the turn in public sources, cited and framed as untrusted" do
       user = insert(:user)
 
-      MockSearxngClient.put_response(
+      MockBraveClient.put_response(
         {:ok,
          [
            %{
@@ -212,7 +212,7 @@ defmodule Stacks.WritingAssistant.AssistantTest do
       user = insert(:user)
       seed_chunk(user.id, "the moors were cold and misty at dawn")
 
-      MockSearxngClient.put_response(
+      MockBraveClient.put_response(
         {:ok, [%{title: "x", url: "https://93.184.216.34/x", description: "d"}]}
       )
 
@@ -230,7 +230,7 @@ defmodule Stacks.WritingAssistant.AssistantTest do
 
     test "neither corpus nor public sources bearing on the query → honestly ungrounded" do
       user = insert(:user)
-      MockSearxngClient.put_response({:ok, []})
+      MockBraveClient.put_response({:ok, []})
 
       {:ok, result} = Assistant.respond(user.id, "Something nobody has written about at all.")
 
@@ -242,7 +242,7 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     test "the copyright guard fires on a public source: reproducing it abstains the turn" do
       user = insert(:user)
 
-      MockSearxngClient.put_response(
+      MockBraveClient.put_response(
         {:ok, [%{title: "LRB", url: "https://93.184.216.34/debt", description: "d"}]}
       )
 

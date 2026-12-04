@@ -9,7 +9,7 @@ defmodule Stacks.WritingAssistant.PublicSourcesTest do
   """
   use ExUnit.Case, async: true
 
-  alias Stacks.Discovery.MockSearxngClient
+  alias Stacks.Discovery.{MockBraveClient, MockSearxngClient}
   alias Stacks.WritingAssistant.{MockFetcher, PublicSources}
 
   # An article paragraph long enough to clear the min-text floor, carrying a
@@ -58,7 +58,7 @@ defmodule Stacks.WritingAssistant.PublicSourcesTest do
 
   describe "retrieve/2" do
     test "searches, filters to safe URLs, fetches, and extracts article text" do
-      MockSearxngClient.put_response(
+      MockBraveClient.put_response(
         {:ok,
          [
            %{
@@ -87,7 +87,7 @@ defmodule Stacks.WritingAssistant.PublicSourcesTest do
     end
 
     test "drops unsafe URLs BEFORE fetching (a fetchable metadata URL never appears)" do
-      MockSearxngClient.put_response(
+      MockBraveClient.put_response(
         {:ok,
          [
            %{title: "Metadata", url: "http://169.254.169.254/latest/meta-data/", description: ""},
@@ -106,13 +106,31 @@ defmodule Stacks.WritingAssistant.PublicSourcesTest do
       assert Enum.map(sources, & &1.url) == ["https://93.184.216.34/ok"]
     end
 
-    test "returns [] when the search fails" do
+    test "returns [] when both search providers fail" do
+      MockBraveClient.put_response({:error, :rate_limited})
       MockSearxngClient.put_response({:error, :circuit_open})
       assert PublicSources.retrieve("q") == []
     end
 
-    test "returns [] when every fetch fails" do
+    test "falls back to SearXNG when Brave errors" do
+      # Brave primary errors (budget/rate limit); the arm falls through to SearXNG,
+      # matching the discovery stack's precedence.
+      MockBraveClient.put_response({:error, :rate_limited})
+
       MockSearxngClient.put_response(
+        {:ok, [%{title: "Fallback Review", url: "https://93.184.216.34/fb", description: "snip"}]}
+      )
+
+      MockFetcher.put("https://93.184.216.34/fb", {:ok, @html})
+
+      sources = PublicSources.retrieve("debt society book")
+
+      assert [%{url: "https://93.184.216.34/fb", title: "Fallback Review"}] =
+               Enum.map(sources, &Map.take(&1, [:url, :title]))
+    end
+
+    test "returns [] when every fetch fails" do
+      MockBraveClient.put_response(
         {:ok, [%{title: "x", url: "https://93.184.216.34/a", description: "d"}]}
       )
 
@@ -121,7 +139,7 @@ defmodule Stacks.WritingAssistant.PublicSourcesTest do
     end
 
     test "drops a source whose extracted text is below the min-text floor" do
-      MockSearxngClient.put_response(
+      MockBraveClient.put_response(
         {:ok, [%{title: "x", url: "https://93.184.216.34/a", description: "d"}]}
       )
 

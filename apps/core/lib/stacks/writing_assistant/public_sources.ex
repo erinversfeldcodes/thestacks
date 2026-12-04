@@ -2,9 +2,11 @@ defmodule Stacks.WritingAssistant.PublicSources do
   @moduledoc """
       §4c PUBLIC-SOURCE grounding arm. When the author's own corpus (§4a) yields
       no passages, the assistant may instead ground a turn in publicly-available
-      sources — reviews, commentary, reference material — found via the
-      metasearch the stack already runs (`Stacks.Discovery.SearxngClient`),
-      FETCHED, and EXTRACTED to article text.
+      sources — reviews, commentary, reference material — found via the stack's
+      web search (`Stacks.Discovery.BraveClient` primary, `SearxngClient`
+      fallback — the same precedence the discovery stack uses, because SearXNG's
+      scraping engines are bot-detected from a datacenter IP), FETCHED, and
+      EXTRACTED to article text.
 
       Three §4c protections live here or are enforced on the result:
 
@@ -47,20 +49,34 @@ defmodule Stacks.WritingAssistant.PublicSources do
   """
   @spec retrieve(String.t(), keyword()) :: [source()]
   def retrieve(query, _opts \\ []) when is_binary(query) do
-    case searxng_client().search(query, limit: @search_limit) do
-      {:ok, results} when is_list(results) ->
-        results
-        |> Enum.filter(&safe_url?(result_field(&1, :url)))
-        |> Enum.take(@fetch_top_k)
-        |> fetch_sources()
-
-      _ ->
-        []
-    end
+    query
+    |> web_search()
+    |> Enum.filter(&safe_url?(result_field(&1, :url)))
+    |> Enum.take(@fetch_top_k)
+    |> fetch_sources()
   rescue
     e ->
       Logger.warning("PublicSources.retrieve degraded to ungrounded: #{Exception.message(e)}")
       []
+  end
+
+  # Brave (a keyed API, reliable from any host) primary; SearXNG fallback on
+  # error — the same precedence the discovery stack uses. SearXNG's scraping
+  # engines get bot-detected from a datacenter IP (CAPTCHAs, unrelated junk),
+  # so the keyed Brave API is the real-results path and SearXNG is only the
+  # backstop for when Brave errors or is over its daily budget.
+  defp web_search(query) do
+    case brave_client().search(query, limit: @search_limit) do
+      {:ok, results} when is_list(results) -> results
+      _ -> fallback_search(query)
+    end
+  end
+
+  defp fallback_search(query) do
+    case searxng_client().search(query, limit: @search_limit) do
+      {:ok, results} when is_list(results) -> results
+      _ -> []
+    end
   end
 
   @doc """
@@ -201,6 +217,10 @@ defmodule Stacks.WritingAssistant.PublicSources do
   end
 
   defp result_field(_result, _key), do: ""
+
+  defp brave_client do
+    Application.get_env(:core, :brave_client, Stacks.Discovery.BraveClient)
+  end
 
   defp searxng_client do
     Application.get_env(:core, :searxng_client, Stacks.Discovery.SearxngClient)

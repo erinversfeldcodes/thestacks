@@ -6,7 +6,7 @@ defmodule StacksWeb.BlogAssistantControllerTest do
   alias Core.Repo
   alias Stacks.Accounts.Guardian
   alias Stacks.AI.TogetherClient
-  alias Stacks.Discovery.MockSearxngClient
+  alias Stacks.Discovery.MockBraveClient
   alias Stacks.GDPR.Consent
   alias Stacks.WritingAssistant.{Assistant, Embedding, MockFetcher, Session, TurnFeedback}
 
@@ -55,7 +55,7 @@ defmodule StacksWeb.BlogAssistantControllerTest do
       Consent.grant_consent(user.id, "writing_assistant")
       # no corpus chunk → an empty corpus falls through to the §4c public arm.
 
-      MockSearxngClient.put_response(
+      MockBraveClient.put_response(
         {:ok,
          [
            %{
