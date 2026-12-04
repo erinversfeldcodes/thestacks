@@ -21,22 +21,10 @@ defmodule Stacks.WritingAssistant.PublicSources.ReqFetcher do
 
   @max_bytes 2_000_000
   @receive_timeout 6_000
-  @connect_timeout 4_000
 
   @impl true
   def fetch(url) do
-    req =
-      Req.new(
-        url: url,
-        redirect: false,
-        max_retries: 0,
-        decode_body: false,
-        receive_timeout: @receive_timeout,
-        connect_options: [timeout: @connect_timeout],
-        finch: Stacks.Finch
-      )
-
-    case Req.request(req) do
+    case Req.request(Req.new(req_options(url))) do
       {:ok, %Req.Response{status: 200} = resp} ->
         with :ok <- ensure_html(resp), :ok <- ensure_size(resp.body) do
           {:ok, resp.body}
@@ -60,4 +48,25 @@ defmodule Stacks.WritingAssistant.PublicSources.ReqFetcher do
   defp ensure_size(body) when is_binary(body) and byte_size(body) <= @max_bytes, do: :ok
   defp ensure_size(body) when is_binary(body), do: {:error, :too_large}
   defp ensure_size(_), do: {:error, :not_binary}
+
+  @doc false
+  # Exposed so a test can assert the production options never combine `:finch`
+  # with `:connect_options` (the pairing Req rejects, which broke every fetch).
+  def req_options(url) do
+    [
+      url: url,
+      redirect: false,
+      max_retries: 0,
+      decode_body: false,
+      receive_timeout: @receive_timeout
+    ] ++ transport()
+  end
+
+  # The shared Finch pool in production; a `Req.Test` stub in tests, so this
+  # module's real option-building and response handling are EXERCISED rather than
+  # mocked away. (The bug this guards: `finch:` and `connect_options:` together —
+  # which Req rejects — went unseen because every test mocked the fetcher.)
+  defp transport do
+    Application.get_env(:core, :public_source_req_transport, finch: Stacks.Finch)
+  end
 end
