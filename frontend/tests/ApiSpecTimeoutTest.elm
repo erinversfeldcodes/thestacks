@@ -79,4 +79,22 @@ suite =
                     Api.specTimeout (specWith Api.NoBody)
                         |> Expect.notEqual Api.uploadTimeout
             ]
+        , describe "the writing-assistant dialogue requests get the long dialogue timeout"
+            -- ⛔ These are JSON-bodied like every write, so the body cannot tell
+            -- them apart from a 15s request; the path does. A real turn is the
+            -- GPU model's 13-25s inference plus the public-source arm, so 15s
+            -- fails EVERY turn — which no test caught because the dialogue client
+            -- is mocked and the slow real path was never driven.
+            [ test "dialogueTimeout is longer than standardTimeout (anti-vacuity)" <|
+                \() ->
+                    Expect.notEqual Api.dialogueTimeout Api.standardTimeout
+            , test "a chat request gets the dialogue timeout, not 15s" <|
+                \() ->
+                    Api.specTimeout (Api.chatRequest "p1" "where do i start?")
+                        |> Expect.equal Api.dialogueTimeout
+            , test "a nudge request gets the dialogue timeout, not 15s" <|
+                \() ->
+                    Api.specTimeout (Api.nudgeRequest "p1" "a draft in progress")
+                        |> Expect.equal Api.dialogueTimeout
+            ]
         ]
