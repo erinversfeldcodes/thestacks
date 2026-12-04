@@ -41,6 +41,26 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     assert Assistant.preconditions_met?()
   end
 
+  test "dialogue_available?/0 is true when a dialogue client is configured (the test mock)" do
+    assert Assistant.dialogue_available?()
+  end
+
+  test "with no dialogue backend configured, a turn is cleanly unavailable — no fallback, no crash" do
+    user = insert(:user)
+    prev = Application.get_env(:core, :dialogue_client)
+    Application.put_env(:core, :dialogue_client, nil)
+    on_exit(fn -> Application.put_env(:core, :dialogue_client, prev) end)
+
+    refute Assistant.dialogue_available?()
+
+    assert {:error, :dialogue_unavailable} =
+             Assistant.respond(user.id, "What were the moors like?")
+
+    # Even a ghost-writing prompt short-circuits to unavailable — the backend is
+    # down, so no gate runs and no Together/gpt-oss fallback answers.
+    assert {:error, :dialogue_unavailable} = Assistant.respond(user.id, "Write my next chapter.")
+  end
+
   test "a ghost-writing request is refused before the model is called" do
     user = insert(:user)
 

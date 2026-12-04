@@ -135,6 +135,13 @@ suite =
                     |> Query.fromHtml
                     |> Query.has
                         [ Selector.exactText "The writing assistant needs your consent — enable it in your privacy settings, then ask again." ]
+        , test "a dialogue-unavailable reply says the backend isn't available, not a transient 'try again'" <|
+            \_ ->
+                modelWith [ { prompt = "Help me think this through", reply = Err (Http.BadBody "dialogue_unavailable") } ]
+                    |> Editor.view
+                    |> Query.fromHtml
+                    |> Query.has
+                        [ Selector.exactText "The writing assistant isn't available right now — it runs as a separate service." ]
         , test "a grounded turn wears the grounded badge, not agreeable filler" <|
             \_ ->
                 modelWith [ { prompt = "What was the weather?", reply = Ok groundedTurn } ]

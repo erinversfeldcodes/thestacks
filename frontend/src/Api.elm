@@ -2030,14 +2030,31 @@ turn. A body with no `message` frame is a contract break, surfaced as BadBody.
 -}
 extractChatTurn : String -> Result String ChatTurn
 extractChatTurn streamBody =
-    streamBody
-        |> String.split "\n\n"
-        |> List.filter (String.contains "event: message")
-        |> List.head
-        |> Maybe.andThen chatDataLine
-        |> Result.fromMaybe "the assistant stream carried no message frame"
-        |> Result.andThen
-            (Decode.decodeString chatTurnDecoder >> Result.mapError Decode.errorToString)
+    let
+        frames =
+            String.split "\n\n" streamBody
+    in
+    case frames |> List.filter (String.contains "event: message") |> List.head of
+        Just messageFrame ->
+            messageFrame
+                |> chatDataLine
+                |> Result.fromMaybe "the assistant stream carried no message frame"
+                |> Result.andThen
+                    (Decode.decodeString chatTurnDecoder >> Result.mapError Decode.errorToString)
+
+        Nothing ->
+            -- No message frame means the server sent an `error` frame instead.
+            -- Surface its `reason` verbatim (e.g. "dialogue_unavailable") so the
+            -- view can tell an UNAVAILABLE backend from a transient hiccup; fall
+            -- back to the contract message when there is no reason to read.
+            frames
+                |> List.filter (String.contains "event: error")
+                |> List.head
+                |> Maybe.andThen chatDataLine
+                |> Maybe.andThen
+                    (Decode.decodeString (Decode.field "reason" Decode.string) >> Result.toMaybe)
+                |> Maybe.withDefault "the assistant stream carried no message frame"
+                |> Err
 
 
 chatDataLine : String -> Maybe String

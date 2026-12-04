@@ -47,7 +47,7 @@ defmodule Stacks.WritingAssistant.Assistant do
   # disagree. Deliberately NOT `TogetherClient`'s shared `@model`: that seam also
   # serves the association worker's `response_format: json_schema` path, measured
   # against a different model, and must not be repointed from here.
-  @dialogue_model "openai/gpt-oss-120b"
+  @dialogue_model "meta-llama/Llama-3.1-8B-Instruct"
   @abstain "I can point you at the passages that bear on this, but I won't reproduce your prose back to you — tell me what you're trying to work out and I'll help you think it through."
 
   # A proactive nudge is NOT a user message — the author has asked nothing. The
@@ -123,18 +123,37 @@ defmodule Stacks.WritingAssistant.Assistant do
   end
 
   defp run(user_id, prompt, opts) do
-    if preconditions_met?() do
-      case SafetyPass.check_request(prompt) do
-        {:refuse, :ghostwriting, message} ->
-          {:ok, %{response: message, spans: [], refused: :ghostwriting}}
+    cond do
+      not preconditions_met?() ->
+        {:error, :preconditions_missing}
 
-        :ok ->
-          generate(user_id, prompt, opts)
-      end
-    else
-      {:error, :preconditions_missing}
+      # The dialogue backend is a SEPARATE service. When it is not configured
+      # (no Modal deploy) the assistant is cleanly unavailable — never a broken
+      # fallback answer, never a 500. A deploy without it still boots; the turn
+      # just refuses. (A configured-but-DOWN backend surfaces its own transport
+      # error from `generate/3`.)
+      not dialogue_available?() ->
+        {:error, :dialogue_unavailable}
+
+      true ->
+        case SafetyPass.check_request(prompt) do
+          {:refuse, :ghostwriting, message} ->
+            {:ok, %{response: message, spans: [], refused: :ghostwriting}}
+
+          :ok ->
+            generate(user_id, prompt, opts)
+        end
     end
   end
+
+  @doc """
+      Whether the writing assistant can answer at all: true only when a real
+      dialogue backend is configured (`DIALOGUE_PROVIDER=modal` in production,
+      the mock in `:test`). There is no Together/gpt-oss fallback, so an
+      unconfigured deploy is honestly unavailable rather than quietly broken.
+  """
+  @spec dialogue_available?() :: boolean()
+  def dialogue_available?, do: not is_nil(dialogue_client())
 
   # Records what the turn DID, never what it said — a prompt hash plus the
   # outcome, grounding, span COUNT and latency. Best-effort (`TurnLog.record`
@@ -226,12 +245,14 @@ defmodule Stacks.WritingAssistant.Assistant do
     end
   end
 
-  # The dialogue seam is config-selected: the default is `TogetherClient`, and a
-  # deploy that sets `:dialogue_client` (via `DIALOGUE_PROVIDER=modal`) routes
-  # the chat and nudges to the Modal-served local model instead. Together stays
-  # the default so its OTHER callers — the post-book association worker, the
-  # source-scoring job — are untouched.
-  defp dialogue_client, do: Application.get_env(:core, :dialogue_client, TogetherClient)
+  # The dialogue seam is config-selected and has NO default: a deploy that sets
+  # `:dialogue_client` (via `DIALOGUE_PROVIDER=modal`) routes chat and nudges to
+  # the Modal-served local model; otherwise it is `nil` and the assistant is
+  # unavailable (`dialogue_available?/0`). There is deliberately no Together
+  # fallback — that was never a working chat path. Together's OTHER callers (the
+  # association worker, the source-scoring job) read `:together_client`,
+  # untouched by this seam.
+  defp dialogue_client, do: Application.get_env(:core, :dialogue_client)
 
   defp retrieve(user_id, prompt, opts) do
     case embed_query(prompt) do

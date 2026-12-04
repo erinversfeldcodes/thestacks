@@ -761,6 +761,12 @@ viewReply index feedback reply =
             div [ class "writing-assistant__bubble writing-assistant__bubble--error" ]
                 [ text "The writing assistant needs your consent — enable it in your privacy settings, then ask again." ]
 
+        Err (Http.BadBody "dialogue_unavailable") ->
+            -- The dialogue backend is a separate service that isn't running
+            -- (not deployed, or down). "Try again" would be a lie, so say so.
+            div [ class "writing-assistant__bubble writing-assistant__bubble--error" ]
+                [ text "The writing assistant isn't available right now — it runs as a separate service." ]
+
         Err _ ->
             div [ class "writing-assistant__bubble writing-assistant__bubble--error" ]
                 [ text "I couldn't answer that just now — try again in a moment." ]

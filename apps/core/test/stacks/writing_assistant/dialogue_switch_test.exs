@@ -1,15 +1,17 @@
 defmodule Stacks.WritingAssistant.DialogueSwitchTest do
   @moduledoc """
-      The dialogue seam is config-selected. `Assistant` routes a turn's
-      generation through `Application.get_env(:core, :dialogue_client, …)`, whose
-      DEFAULT is `Stacks.AI.TogetherClient` — so Together's other callers stay
-      put — and whose value a deploy overrides to the Modal client.
+      The dialogue seam is config-selected and has NO default. `Assistant`
+      routes a turn's generation through `Application.get_env(:core,
+      :dialogue_client)`, which a deploy sets to the Modal client (and `:test`
+      sets to the mock). When it is unset the assistant is UNAVAILABLE — there
+      is deliberately no Together/gpt-oss fallback, which was never a working
+      chat path.
 
-      ⚠️ MUTATION PROBE: the "default is Together" test is the one that pins the
-      fallback. Flip the default in `Assistant`'s `dialogue_client/0` to the
-      Modal client and this test reds, because generation then leaves via the
-      Modal transport (which no server answers in test) and never reaches the
-      Together mock.
+      ⚠️ MUTATION PROBE: the "unset is unavailable" test pins the absence of a
+      fallback. Restore a default in `Assistant`'s `dialogue_client/0` (e.g.
+      `Application.get_env(:core, :dialogue_client, TogetherClient)`) and this
+      test reds, because `respond/3` then returns `{:ok, …}` via the fallback
+      instead of `{:error, :dialogue_unavailable}`.
 
       async: false — these tests mutate the global `:dialogue_client` env, which
       only an async:false module may do without racing a concurrent reader.
@@ -35,21 +37,23 @@ defmodule Stacks.WritingAssistant.DialogueSwitchTest do
     :ok
   end
 
-  test "with :dialogue_client unset, generation routes to the DEFAULT (Together)" do
-    # The fallback path: no :dialogue_client configured, so Assistant resolves
-    # TogetherClient, which in :test delegates to MockTogetherClient.
+  test "with :dialogue_client unset, the assistant is UNAVAILABLE — no Together fallback" do
+    # No :dialogue_client configured. There is no default, so the turn refuses
+    # cleanly rather than routing to Together/gpt-oss.
     Application.delete_env(:core, :dialogue_client)
 
     user = insert(:user)
 
-    assert {:ok, _result} = Assistant.respond(user.id, "What were the moors like at dawn?")
+    refute Assistant.dialogue_available?()
 
-    assert MockTogetherClient.sent() != [],
-           "the default dialogue client must be TogetherClient — generation did not reach the " <>
-             "Together seam, so the fallback in Assistant.dialogue_client/0 is no longer Together"
+    assert {:error, :dialogue_unavailable} =
+             Assistant.respond(user.id, "What were the moors like at dawn?")
+
+    assert MockTogetherClient.sent() == [],
+           "an unconfigured dialogue seam must NOT fall back to Together"
 
     assert MockDialogueClient.sent() == [],
-           "the Modal client must NOT be reached on the default path"
+           "and must not reach the Modal client either"
   end
 
   test "config selects the dialogue client — the Modal/mock client receives the turn" do

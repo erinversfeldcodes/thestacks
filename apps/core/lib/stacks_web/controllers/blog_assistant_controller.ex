@@ -172,6 +172,21 @@ defmodule StacksWeb.BlogAssistantController do
   end
 
   defp reason_string({:budget_exceeded, limit}), do: "budget_exceeded:#{limit}"
+
+  # An UNREACHABLE dialogue backend — a transport error (connection refused, DNS,
+  # a dropped/closed socket, a hung request) or an open circuit — is an OUTAGE of
+  # a separate service, not a transient hiccup of this one. Collapse these to the
+  # same `dialogue_unavailable` reason the unconfigured case uses, so the reader
+  # is told the truth ("isn't available right now") rather than a misleading
+  # "try again in a moment". A 5xx with a body (`:dialogue_service_error`) is the
+  # service answering-but-failing, which CAN be transient, so it is left alone.
+  defp reason_string(%Finch.TransportError{}), do: "dialogue_unavailable"
+  defp reason_string(%Mint.TransportError{}), do: "dialogue_unavailable"
+
+  defp reason_string(reason)
+       when reason in [:circuit_open, :timeout, :closed, :econnrefused, :nxdomain],
+       do: "dialogue_unavailable"
+
   defp reason_string(reason) when is_binary(reason), do: reason
   defp reason_string(reason) when is_atom(reason), do: Atom.to_string(reason)
   # Any other shape (e.g. a parsed upstream error map) must not be rendered raw

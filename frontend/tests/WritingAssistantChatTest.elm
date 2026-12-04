@@ -97,4 +97,9 @@ resolveChatSuite =
                 goodStatus "event: ack\ndata: {\"post_id\":\"p1\"}\n\nevent: done\ndata: {}\n\n"
                     |> Api.resolveChat
                     |> Expect.err
+        , test "an error frame surfaces its reason, so an unavailable backend is distinguishable from a hiccup" <|
+            \_ ->
+                goodStatus "event: ack\ndata: {\"post_id\":\"p1\"}\n\nevent: error\ndata: {\"reason\":\"dialogue_unavailable\"}\n\n"
+                    |> Api.resolveChat
+                    |> Expect.equal (Err (Http.BadBody "dialogue_unavailable"))
         ]

@@ -49,6 +49,28 @@ defmodule StacksWeb.BlogAssistantControllerTest do
       assert conn.resp_body =~ "event: done"
     end
 
+    test "with the dialogue backend unconfigured: a clean unavailable error, never a 500 or a message",
+         %{conn: conn} do
+      user = insert(:user)
+      Consent.grant_consent(user.id, "writing_assistant")
+
+      prev = Application.get_env(:core, :dialogue_client)
+      Application.put_env(:core, :dialogue_client, nil)
+      on_exit(fn -> Application.put_env(:core, :dialogue_client, prev) end)
+
+      conn =
+        conn
+        |> authed(user)
+        |> post("/api/blog/posts/#{Ecto.UUID.generate()}/chat", %{prompt: "hello"})
+
+      # The separate service being absent is a clean 200 SSE refusal — the deploy
+      # still serves, the turn just reports itself unavailable.
+      assert conn.status == 200
+      assert conn.resp_body =~ "event: error"
+      assert conn.resp_body =~ "dialogue_unavailable"
+      refute conn.resp_body =~ "event: message"
+    end
+
     test "a public-grounded turn streams grounded_source=public and the cited sources",
          %{conn: conn} do
       user = insert(:user)
