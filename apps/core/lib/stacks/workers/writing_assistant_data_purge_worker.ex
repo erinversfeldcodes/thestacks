@@ -27,6 +27,7 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorker do
   alias Stacks.Storage
 
   alias Stacks.WritingAssistant.{
+    ConversationTurn,
     CorpusAnnotation,
     Embedding,
     ImportedWork,
@@ -52,6 +53,9 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorker do
 
     {turns, _} = Repo.delete_all(from t in TurnLog, where: t.user_id == ^user_id)
 
+    {conversation_turns, _} =
+      Repo.delete_all(from c in ConversationTurn, where: c.user_id == ^user_id)
+
     # The trained LoRA adapter memorises the corpus (a canary repeats verbatim),
     # so a revocation that purges the corpus must also remove the derived copy —
     # both its object-storage weights (best-effort first, while the ref is still
@@ -70,6 +74,7 @@ defmodule Stacks.Workers.WritingAssistantDataPurgeWorker do
       "WritingAssistantDataPurgeWorker: purged user #{user_id} — " <>
         "annotations=#{annotations} imported_works=#{works} sessions=#{sessions} " <>
         "embeddings=#{embeddings} content_access=#{access} turns=#{turns} " <>
+        "conversation_turns=#{conversation_turns} " <>
         "adapters=#{adapters} adapter_artifacts=#{adapter_artifacts}"
     )
 

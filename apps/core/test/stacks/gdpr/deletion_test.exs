@@ -987,6 +987,12 @@ defmodule Stacks.GDPR.DeletionTest do
       "cache.title_search_cache.metadata" =>
         "as above, keyed by search title rather than ISBN. The QUERY STRING is the reader's " <>
           "input, but it is the cache key rather than a column here, and the table is TTL'd.",
+      "op.assistant_conversation_turns.public_sources" =>
+        "the PUBLIC web sources a writing-assistant turn cited (title/url/snippet from " <>
+          "Brave/SearXNG) — public metadata, NOT the author's writing. The sensitive content " <>
+          "(the author's prompt and the assistant's response) lives in sibling Cloak-encrypted " <>
+          "columns, never here. Reached on erasure by the row's `user_id` CASCADE FK (account " <>
+          "deletion) and by the writing-assistant consent-revocation purge worker.",
       "op.discovered_sources.config_generated" =>
         "generated scraper configuration for a bookshop site — selectors and URLs. The subject " <>
           "is a business, not a person.",

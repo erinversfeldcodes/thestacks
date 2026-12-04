@@ -15,7 +15,7 @@ defmodule StacksWeb.BlogAssistantController do
 
   alias Core.Repo
   alias Stacks.Accounts.Guardian
-  alias Stacks.WritingAssistant.{Assistant, Feedback, Session}
+  alias Stacks.WritingAssistant.{Assistant, ChatHistory, Feedback, Session}
 
   plug StacksWeb.Plugs.ConsentCheck, feature: "writing_assistant"
 
@@ -32,6 +32,10 @@ defmodule StacksWeb.BlogAssistantController do
 
     case Assistant.respond(user.id, prompt, session_id: session.id) do
       {:ok, result} ->
+        # Persist the turn so returning to this draft restores the conversation.
+        # Best-effort — never fails the turn the reader just saw.
+        _ = ChatHistory.record(user.id, post_id, prompt, result)
+
         conn
         |> sse("message", message_event(result))
         |> sse("done", %{})
@@ -97,6 +101,28 @@ defmodule StacksWeb.BlogAssistantController do
 
   def feedback(conn, _params) do
     conn |> put_status(400) |> json(%{error: "a `turn_index` and `rating` are required"})
+  end
+
+  @doc """
+      The author's persisted writing-assistant conversation for one draft, so the
+      editor can restore it when the draft is reopened. Consent-gated like the
+      rest of the controller; the owner scope decrypts the turns on read.
+  """
+  def turns(conn, %{"id" => post_id}) do
+    user = Guardian.Plug.current_resource(conn)
+    turns = ChatHistory.list_for_post(user.id, post_id)
+    json(conn, %{turns: Enum.map(turns, &turn_json/1)})
+  end
+
+  defp turn_json(turn) do
+    %{
+      "prompt" => turn.prompt,
+      "response" => turn.response,
+      "grounded" => turn.grounded,
+      "grounded_source" => turn.grounded_source,
+      "refused" => turn.refused,
+      "public_sources" => Map.get(turn.public_sources || %{}, "items", [])
+    }
   end
 
   defp message_event(result) do

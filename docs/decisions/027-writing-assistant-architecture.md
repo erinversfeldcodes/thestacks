@@ -241,6 +241,45 @@ PUBLIC snippets it cited, not only §4a's `chunks`. Per §5, the public arm does
 not reach a reader before this gate and the two guards above exist and have
 failed a planted violation at least once.
 
+## 4d. Persisting the conversation (owner direction, 2026-12-04 — folded into wave 23)
+
+The assistant is a thinking partner on a specific draft, so a conversation is only
+useful if it is still there when the author reopens that draft. v1 kept NO
+conversation: `Stacks.WritingAssistant.TurnLog` (`op.writing_assistant_turns`)
+records only what a turn DID — a prompt HASH, the outcome, a span COUNT, the model,
+the latency — never what it said, by construction. That is the right posture for
+behavioural telemetry and it does not change. But it cannot restore a conversation,
+so reopening a draft showed an empty panel. The owner ruled that this feature
+warrants persisting the exchange itself.
+
+**A SECOND, separate table — `op.assistant_conversation_turns`
+(`Stacks.WritingAssistant.ConversationTurn`) — not a loosening of `TurnLog`.** The
+diagnostic log stays text-free; the conversation lives in its own table, per draft
+(`post_id`) and per author (`user_id`), ordered by `turn_index`. This is a
+deliberate, bounded reversal of "the turn text is never stored", and it is made
+safe the §4b way, not by exception to it:
+
+- **Encrypted at rest.** The author's `prompt` and the assistant's `response` are
+  `Stacks.EncryptedBinary` (AES-GCM Cloak) columns — a DB breach, a backup, or a
+  branch reads ciphertext, which is exactly §4b.2's "a breach must not read it". The
+  response is already the never-verbatim-gated paraphrase (§4b.1), never corpus prose.
+- **The raw corpus spans are STILL not persisted.** The retrieved chunks are the
+  author's own writing in the clear — the sharpest §4b surface — so they are NOT
+  stored. A restored corpus-grounded turn keeps its grounding badge but carries no
+  span text (the UI must not then claim "no passages bore on this"). Only the public
+  sources (public web metadata, not corpus) are stored, as jsonb, for citation.
+- **Crypto-shred erasure, both paths.** `user_id` FK `ON DELETE CASCADE` (account
+  deletion) AND `WritingAssistantDataPurgeWorker` (consent revocation) delete the
+  rows; `CLOAK_KEY` destruction/rotation shreds the ciphertext — the same erasure
+  story as the corpus.
+- **Export INCLUDED (unlike the diagnostic `TurnLog`).** The conversation is the
+  author's own content, so `GDPR.Export.export_user_data/2` returns it decrypted
+  (`writing_assistant_conversation`). The behavioural `TurnLog` stays export-excluded.
+- **Consent-gated; never leaked.** Reads go through the same `writing_assistant`
+  `ConsentCheck` scope; nothing reaches event_log, audit, or the warehouse. The
+  jsonb `public_sources` column is declared in the erasure schema-guard's
+  jsonb-governance list (public metadata, not personal).
+
 ## 5. Preconditions (no reader sees generated text before these exist)
 
 | Precondition | Story | State |

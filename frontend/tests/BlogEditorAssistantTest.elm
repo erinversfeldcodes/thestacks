@@ -11,6 +11,7 @@ import Api
 import Dict
 import Expect
 import Http
+import Json.Decode as Decode
 import Page.Blog.Editor as Editor
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
@@ -23,6 +24,22 @@ groundedTurn : Api.ChatTurn
 groundedTurn =
     { response = "What pulls you to that image?"
     , spans = [ "the moors were cold and misty at dawn" ]
+    , grounded = Just True
+    , refused = Nothing
+    , groundedSource = Just "corpus"
+    , publicSources = []
+    }
+
+
+{-| A corpus-grounded turn as it comes BACK from persisted history: the response
+and grounding survive, but the citation spans are the author's own writing and are
+not persisted (§4b), so they arrive empty. It must still wear the grounded badge —
+and must NOT claim "no passages bore on this", which is the UNgrounded message.
+-}
+restoredCorpusTurn : Api.ChatTurn
+restoredCorpusTurn =
+    { response = "Which of those two readings do you believe?"
+    , spans = []
     , grounded = Just True
     , refused = Nothing
     , groundedSource = Just "corpus"
@@ -186,4 +203,58 @@ suite =
                         [ Query.has [ Selector.exactText "Noted — thank you." ]
                         , Query.hasNot [ Selector.class "writing-assistant__feedback-button" ]
                         ]
+        , test "a RESTORED corpus turn wears its badge but does not claim 'no passages' (spans aren't persisted)" <|
+            \_ ->
+                modelWith [ { prompt = "Which reading is right?", reply = Ok restoredCorpusTurn } ]
+                    |> Editor.view
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.has
+                            [ Selector.class "writing-assistant__grounding--yes"
+                            , Selector.exactText "Grounded in your corpus"
+                            ]
+                        , Query.hasNot
+                            [ Selector.exactText "No passages from your own writing bore on this, so I'm asking rather than asserting." ]
+                        ]
+        , describe "restoredTurnsDecoder — a draft's persisted conversation comes back in full"
+            [ test "reconstructs each turn; public sources survive, corpus spans do not" <|
+                \_ ->
+                    let
+                        json =
+                            """
+                            { "turns":
+                              [ { "prompt": "where do I start?"
+                                , "response": "What pulls you to these books?"
+                                , "grounded": false
+                                , "grounded_source": "public"
+                                , "refused": null
+                                , "public_sources":
+                                  [ { "title": "A Review", "url": "https://example.test/r", "snippet": "s" } ]
+                                }
+                              , { "prompt": "and the theme?"
+                                , "response": "Which feels most alive?"
+                                , "grounded": true
+                                , "grounded_source": "corpus"
+                                , "refused": null
+                                , "public_sources": []
+                                }
+                              ]
+                            }
+                            """
+                    in
+                    case Decode.decodeString Api.restoredTurnsDecoder json of
+                        Ok [ first, second ] ->
+                            Expect.all
+                                [ \_ -> Expect.equal "where do I start?" first.prompt
+                                , \_ -> Expect.equal (Just "public") first.turn.groundedSource
+                                , \_ -> Expect.equal 1 (List.length first.turn.publicSources)
+                                , \_ -> Expect.equal [] first.turn.spans
+                                , \_ -> Expect.equal (Just "corpus") second.turn.groundedSource
+                                , \_ -> Expect.equal "Which feels most alive?" second.turn.response
+                                ]
+                                ()
+
+                        _ ->
+                            Expect.fail "expected exactly two decoded turns"
+            ]
         ]

@@ -81,6 +81,7 @@ module Api exposing
     , RequestBody(..)
     , RequestError(..)
     , RequestSpec
+    , RestoredTurn
     , RiskInference
     , SearchSections
     , ShelfMoveError(..)
@@ -115,6 +116,7 @@ module Api exposing
     , annotateChunkRequest
     , approveSourceRequest
     , assistantSessionsDecoder
+    , assistantTurnsRequest
     , associationVerdictRequest
     , auditLogResponseDecoder
     , authResponseDecoder
@@ -272,6 +274,7 @@ module Api exposing
     , resolveRegister
     , resolveWhatever
     , restoreBookRequest
+    , restoredTurnsDecoder
     , retryAfterSeconds
     , revokeAdminInviteRequest
     , saveConsentRequest
@@ -2065,6 +2068,54 @@ publicSourceDecoder =
         (Decode.field "title" Decode.string)
         (Decode.field "url" Decode.string)
         (Decode.field "snippet" Decode.string)
+
+
+{-| The author's persisted writing-assistant conversation for a draft, so the
+editor can restore it on reopen. `GET` with no body; the server decrypts each
+turn for the owner.
+-}
+assistantTurnsRequest : String -> RequestSpec
+assistantTurnsRequest postId =
+    { method = "GET"
+    , url = Api.Url.path [ "api", "blog", "posts", postId, "assistant", "turns" ] []
+    , body = NoBody
+    }
+
+
+{-| One restored exchange: the author's prompt and the `ChatTurn` it produced.
+The citation `spans` are NOT persisted (they are the author's own corpus text),
+so a restored turn carries `spans = []`; its grounding badge and any public
+sources still render.
+-}
+type alias RestoredTurn =
+    { prompt : String
+    , turn : ChatTurn
+    }
+
+
+restoredTurnsDecoder : Decoder (List RestoredTurn)
+restoredTurnsDecoder =
+    Decode.field "turns" (Decode.list restoredTurnDecoder)
+
+
+restoredTurnDecoder : Decoder RestoredTurn
+restoredTurnDecoder =
+    Decode.map2 RestoredTurn
+        (Decode.field "prompt" Decode.string)
+        storedChatTurnDecoder
+
+
+storedChatTurnDecoder : Decoder ChatTurn
+storedChatTurnDecoder =
+    Decode.map6 ChatTurn
+        (Decode.field "response" Decode.string)
+        (Decode.succeed [])
+        (Decode.field "grounded" (Decode.nullable Decode.bool))
+        (Decode.field "refused" (Decode.nullable Decode.string))
+        (Decode.field "grounded_source" (Decode.nullable Decode.string))
+        (Decode.maybe (Decode.field "public_sources" (Decode.list publicSourceDecoder))
+            |> Decode.map (Maybe.withDefault [])
+        )
 
 
 {-| The standard `Http.Response` → `Result Http.Error` translation that

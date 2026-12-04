@@ -75,6 +75,7 @@ type Msg
     | SaveCompleted (Result Http.Error String)
     | PublishCompleted String (Result Http.Error ())
     | PostLoaded (Result Http.Error BlogPost)
+    | HistoryLoaded (Result Http.Error (List Api.RestoredTurn))
     | SetChatInput String
     | SendChat
     | ChatReceived (Result Http.Error Api.ChatTurn)
@@ -115,15 +116,34 @@ init mode maybeToken =
         cmd =
             case mode of
                 Edit postId ->
-                    Effect.perform
-                        (Effect.public (Api.blogPostRequest postId)
-                            maybeToken
-                            Nothing
-                            (Api.resolveJson
-                                (Decode.field "post" Types.BlogPost.blogPostDecoder)
-                                >> PostLoaded
+                    Cmd.batch
+                        [ Effect.perform
+                            (Effect.public (Api.blogPostRequest postId)
+                                maybeToken
+                                Nothing
+                                (Api.resolveJson
+                                    (Decode.field "post" Types.BlogPost.blogPostDecoder)
+                                    >> PostLoaded
+                                )
                             )
-                        )
+                        , case maybeToken of
+                            Just token ->
+                                -- Restore the writing-assistant conversation for
+                                -- this draft. Best-effort (no consent → no
+                                -- history); failure leaves the panel empty.
+                                Effect.perform
+                                    (Effect.authed (Api.assistantTurnsRequest postId)
+                                        token
+                                        { onExpired = SessionExpiryDetected
+                                        , onResponse =
+                                            Api.resolveJson Api.restoredTurnsDecoder
+                                                >> HistoryLoaded
+                                        }
+                                    )
+
+                            Nothing ->
+                                Cmd.none
+                        ]
 
                 New ->
                     Cmd.none
@@ -442,6 +462,21 @@ update msg model maybeToken =
             , Cmd.none
             , NoOut
             )
+
+        HistoryLoaded (Ok turns) ->
+            -- Restored exchanges go BEFORE anything sent this session, so the
+            -- panel reads oldest-first when a draft is reopened.
+            ( { model
+                | chatLog =
+                    List.map (\t -> { prompt = t.prompt, reply = Ok t.turn }) turns
+                        ++ model.chatLog
+              }
+            , Cmd.none
+            , NoOut
+            )
+
+        HistoryLoaded (Err _) ->
+            ( model, Cmd.none, NoOut )
 
         RateTurn index rating ->
             case ( model.mode, maybeToken ) of
@@ -823,12 +858,18 @@ viewCitations turn =
                         )
 
                 _ ->
-                    case turn.spans of
-                        [] ->
+                    case ( turn.groundedSource, turn.spans ) of
+                        ( Just "corpus", [] ) ->
+                            -- A RESTORED corpus turn: it was grounded (the badge
+                            -- says so), but its span text is not persisted (§4b),
+                            -- so it must not claim "no passages bore on this".
+                            text ""
+
+                        ( _, [] ) ->
                             p [ class "writing-assistant__citations writing-assistant__citations--none" ]
                                 [ text "No passages from your own writing bore on this, so I'm asking rather than asserting." ]
 
-                        spans ->
+                        ( _, spans ) ->
                             div [ class "writing-assistant__citations" ]
                                 (p [ class "writing-assistant__citations-label" ]
                                     [ text (citationsLabel turn.grounded) ]

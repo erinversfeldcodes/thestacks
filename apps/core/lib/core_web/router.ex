@@ -239,6 +239,7 @@ defmodule CoreWeb.Router do
     post "/blog/posts/:id/chat", BlogAssistantController, :chat
     post "/blog/posts/:id/nudge", BlogAssistantController, :nudge
     post "/blog/posts/:id/feedback", BlogAssistantController, :feedback
+    get "/blog/posts/:id/assistant/turns", BlogAssistantController, :turns
   end
 
   scope "/api", StacksWeb do

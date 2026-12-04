@@ -56,7 +56,11 @@ EXPECTED_POPULATION=45
 # converted onto the effect seam — their authenticated reads/writes now sit in
 # thin `init`/`update` wrappers rather than performing in place, so these are
 # conserved wrapper sites, not new ungoverned ones.
-MAX_TOTAL_SITES=99
+# ⚖️ 99 → 100 on 2026-12-04: the blog editor restores a draft's persisted
+# writing-assistant conversation — `init` GETs the turns through `Effect.perform`
+# alongside the existing post-load, one genuine new authenticated-READ site in a
+# module that already holds a seam, not a conversion.
+MAX_TOTAL_SITES=100
 
 mode="${1:-}"
 

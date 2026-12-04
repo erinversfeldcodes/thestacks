@@ -38,6 +38,7 @@ defmodule Stacks.GDPRTest do
   # the sweep — which is how a newly added user-linked table gets noticed
   # before it ships silently un-exportable.
   @export_table_roster %{
+    "assistant_conversation_turns" => :writing_assistant_conversation,
     "audit_log" => :audit_trail,
     "blog_assistant_sessions" => :writing_assistant_sessions,
     "blog_posts" => :blog_posts,
@@ -191,7 +192,7 @@ defmodule Stacks.GDPRTest do
       refute Map.has_key?(row, :operator_session_id)
     end
 
-    test "payload contains all 28 documented keys" do
+    test "payload contains all 29 documented keys" do
       user = insert(:user)
       assert {:ok, export} = Export.export_user_data(user.id)
 
@@ -204,6 +205,7 @@ defmodule Stacks.GDPRTest do
                  :placements,
                  :placement_history,
                  :writing_assistant_sessions,
+                 :writing_assistant_conversation,
                  :writing_assistant_feedback,
                  :embeddings_summary,
                  :imported_works,

@@ -17,6 +17,7 @@ defmodule Stacks.GDPR.Export do
   alias Stacks.Social.{Group, GroupInvitation, GroupMember, UserBlock, VisibilityGrant}
 
   alias Stacks.WritingAssistant.{
+    ConversationTurn,
     CorpusAnnotation,
     Embedding,
     ImportedWork,
@@ -61,6 +62,14 @@ defmodule Stacks.GDPR.Export do
         TurnFeedback
         |> join(:inner, [f], s in Session, on: f.session_id == s.id)
         |> where([_f, s], s.user_id == ^user_id)
+        |> Repo.all()
+
+      # The author's persisted writing-assistant conversation — the prompt and
+      # response text decrypt on load inside this user scope and go out in full.
+      conversation_turns =
+        ConversationTurn
+        |> where([t], t.user_id == ^user_id)
+        |> order_by([t], asc: t.turn_index)
         |> Repo.all()
 
       embeddings_summary =
@@ -224,6 +233,7 @@ defmodule Stacks.GDPR.Export do
         placements: Enum.map(placements, &placement_to_map/1),
         placement_history: Enum.map(histories, &history_to_map/1),
         writing_assistant_sessions: Enum.map(sessions, &session_to_map/1),
+        writing_assistant_conversation: Enum.map(conversation_turns, &conversation_turn_to_map/1),
         writing_assistant_feedback: Enum.map(feedback, &feedback_to_map/1),
         embeddings_summary: embeddings_summary,
         imported_works: imported_works,
@@ -566,6 +576,20 @@ defmodule Stacks.GDPR.Export do
       model: session.model,
       started_at: session.started_at,
       created_at: session.created_at
+    }
+  end
+
+  defp conversation_turn_to_map(turn) do
+    %{
+      id: turn.id,
+      post_id: turn.post_id,
+      turn_index: turn.turn_index,
+      prompt: turn.prompt,
+      response: turn.response,
+      grounded: turn.grounded,
+      grounded_source: turn.grounded_source,
+      refused: turn.refused,
+      created_at: turn.created_at
     }
   end
 
