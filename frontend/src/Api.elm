@@ -316,6 +316,7 @@ module Api exposing
     , uploadInboxDecoder
     , uploadInboxRequest
     , uploadTimeout
+    , warmupRequest
     , withBearer
     )
 
@@ -2095,6 +2096,18 @@ assistantTurnsRequest : String -> RequestSpec
 assistantTurnsRequest postId =
     { method = "GET"
     , url = Api.Url.path [ "api", "blog", "posts", postId, "assistant", "turns" ] []
+    , body = NoBody
+    }
+
+
+{-| Pre-wake the dialogue backend when an author opens the editor, so the
+scale-to-zero model is warm by the time they ask. Fire-and-forget: the server
+answers 202 immediately and the response is ignored.
+-}
+warmupRequest : RequestSpec
+warmupRequest =
+    { method = "POST"
+    , url = Api.Url.path [ "api", "blog", "assistant", "warmup" ] []
     , body = NoBody
     }
 

@@ -60,6 +60,10 @@ feedbackRequestSuite =
                 in
                 ( spec.method, Api.Url.toString spec.url )
                     |> Expect.equal ( "POST", "/api/blog/posts/p1/feedback" )
+        , test "warmupRequest POSTs the dialogue warm-up path (matches the server route)" <|
+            \_ ->
+                ( Api.warmupRequest.method, Api.Url.toString Api.warmupRequest.url )
+                    |> Expect.equal ( "POST", "/api/blog/assistant/warmup" )
         ]
 
 

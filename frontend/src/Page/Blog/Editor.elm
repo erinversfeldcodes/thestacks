@@ -3,6 +3,7 @@ module Page.Blog.Editor exposing
     , Model
     , Msg(..)
     , OutMsg(..)
+    , countingDown
     , init
     , update
     , view
@@ -69,6 +70,12 @@ type alias Model =
     -- would post feedback against the current session under the wrong index, so
     -- the panel shows no rating controls for the first `restoredCount` turns.
     , restoredCount : Int
+
+    -- When a turn comes back "warming" (the dialogue GPU is cold-starting), the
+    -- seconds left to retry. Ticks down once a second (Main subscribes while
+    -- this is `Just`); the input is held and the prompt kept so the retry is one
+    -- tap. `Nothing` outside a cold start.
+    , warming : Maybe Int
     }
 
 
@@ -89,6 +96,8 @@ type Msg
     | PublishCompleted String (Result Http.Error ())
     | PostLoaded (Result Http.Error BlogPost)
     | HistoryLoaded (Result Http.Error (List Api.RestoredTurn))
+    | WarmupAcked
+    | CountdownTick
     | SetChatInput String
     | SendChat
     | ChatReceived (Result Http.Error Api.ChatTurn)
@@ -126,6 +135,7 @@ init mode maybeToken =
             , assistantOpen = False
             , writingAssistantAvailable = True
             , restoredCount = 0
+            , warming = Nothing
             }
 
         cmd =
@@ -158,10 +168,14 @@ init mode maybeToken =
 
                             Nothing ->
                                 Cmd.none
+
+                        -- Opening the editor is "starting to write" — warm the
+                        -- dialogue model now so it is hot by the time they ask.
+                        , warmupCmd maybeToken
                         ]
 
                 New ->
-                    Cmd.none
+                    warmupCmd maybeToken
     in
     ( case mode of
         Edit _ ->
@@ -183,6 +197,58 @@ withAssistantAvailable available model =
     { model | writingAssistantAvailable = available }
 
 
+{-| Fire the dialogue warm-up (fire-and-forget) if the author is authenticated —
+called when the editor opens and when the assistant panel is opened, so the
+scale-to-zero model is already warming before they ask. The server answers 202
+immediately; the response is ignored. The server gates it on consent, so this
+never warms the backend for a reader who is only cataloguing books.
+-}
+warmupCmd : Maybe Api.Credentials -> Cmd Msg
+warmupCmd maybeToken =
+    case maybeToken of
+        Just token ->
+            Effect.perform
+                (Effect.authed Api.warmupRequest
+                    token
+                    { onExpired = SessionExpiryDetected
+
+                    -- Fire-and-forget: the warm-up's outcome is ignored (session
+                    -- expiry still routes through onExpired), so the response maps
+                    -- to a payload-free WarmupAcked.
+                    , onResponse = \_ -> WarmupAcked
+                    }
+                )
+
+        Nothing ->
+            Cmd.none
+
+
+{-| True while a cold-start countdown is running. Main subscribes to the
+per-second tick only when this holds, so there is no idle timer otherwise.
+-}
+countingDown : Model -> Bool
+countingDown model =
+    model.warming /= Nothing
+
+
+{-| A "warming" reply carries the server's retry estimate as the BadBody string
+`"dialogue_warming:<seconds>"` (the server funnels the cold-start signal into
+this one shape). Parse the seconds out; `Nothing` for any other reply.
+-}
+warmingSeconds : Result Http.Error Api.ChatTurn -> Maybe Int
+warmingSeconds reply =
+    case reply of
+        Err (Http.BadBody body) ->
+            if String.startsWith "dialogue_warming:" body then
+                String.toInt (String.dropLeft (String.length "dialogue_warming:") body)
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
 update : Msg -> Model -> Maybe Api.Credentials -> ( Model, Cmd Msg, OutMsg )
 update msg model maybeToken =
     case msg of
@@ -193,7 +259,20 @@ update msg model maybeToken =
             ( { model | title = val, saving = NotAsked }, Cmd.none, NoOut )
 
         ToggleAssistant ->
-            ( { model | assistantOpen = not model.assistantOpen }, Cmd.none, NoOut )
+            let
+                opening =
+                    not model.assistantOpen
+            in
+            -- Opening the panel is the strongest "about to ask" signal, so re-warm
+            -- then (the idle window may have lapsed since the editor opened).
+            ( { model | assistantOpen = opening }
+            , if opening then
+                warmupCmd maybeToken
+
+              else
+                Cmd.none
+            , NoOut
+            )
 
         SetBody val ->
             ( { model | body = val, saving = NotAsked }, Cmd.none, NoOut )
@@ -478,15 +557,43 @@ update msg model maybeToken =
                     ( model, Cmd.none, NoOut )
 
         ChatReceived result ->
-            ( { model
-                | chatLog =
-                    model.chatLog
-                        ++ [ { prompt = Maybe.withDefault "" model.chatPending, reply = result } ]
-                , chatPending = Nothing
-              }
-            , Cmd.none
-            , NoOut
-            )
+            case warmingSeconds result of
+                Just seconds ->
+                    -- A cold-start wait, not a real turn: start the countdown,
+                    -- drop the "Thinking…" pending, and put the prompt back in
+                    -- the input so retrying when warm is a single tap.
+                    ( { model
+                        | warming = Just seconds
+                        , chatPending = Nothing
+                        , chatInput = Maybe.withDefault model.chatInput model.chatPending
+                      }
+                    , Cmd.none
+                    , NoOut
+                    )
+
+                Nothing ->
+                    ( { model
+                        | chatLog =
+                            model.chatLog
+                                ++ [ { prompt = Maybe.withDefault "" model.chatPending, reply = result } ]
+                        , chatPending = Nothing
+                        , warming = Nothing
+                      }
+                    , Cmd.none
+                    , NoOut
+                    )
+
+        CountdownTick ->
+            case model.warming of
+                Just n ->
+                    if n <= 1 then
+                        ( { model | warming = Nothing }, Cmd.none, NoOut )
+
+                    else
+                        ( { model | warming = Just (n - 1) }, Cmd.none, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
 
         HistoryLoaded (Ok turns) ->
             -- Restored exchanges go BEFORE anything sent this session, so the
@@ -503,6 +610,11 @@ update msg model maybeToken =
             )
 
         HistoryLoaded (Err _) ->
+            ( model, Cmd.none, NoOut )
+
+        WarmupAcked ->
+            -- Fire-and-forget: the warm-up is an optimization, so its outcome
+            -- never changes the editor. Session expiry is handled via onExpired.
             ( model, Cmd.none, NoOut )
 
         RateTurn index rating ->
@@ -1032,6 +1144,9 @@ viewChatInput model =
     let
         unavailable =
             not model.writingAssistantAvailable
+
+        warmingNow =
+            model.warming /= Nothing
     in
     div []
         [ div [ class "writing-assistant__input-row" ]
@@ -1053,7 +1168,17 @@ viewChatInput model =
             , button
                 [ class "writing-assistant__send"
                 , onClick SendChat
-                , disabled (unavailable || model.chatPending /= Nothing || String.trim model.chatInput == "")
+
+                -- Held while a cold start counts down (`warmingNow`) so the author
+                -- waits rather than re-firing turns that just re-warm.
+                , disabled
+                    (unavailable
+                        || warmingNow
+                        || model.chatPending
+                        /= Nothing
+                        || String.trim model.chatInput
+                        == ""
+                    )
                 ]
                 [ text
                     (if model.chatPending /= Nothing then
@@ -1064,13 +1189,47 @@ viewChatInput model =
                     )
                 ]
             ]
-        , if unavailable then
-            -- Proactive: the separate dialogue service is down, so say so up
-            -- front rather than letting the author send a turn that can only
-            -- refuse. Drafting and publishing are unaffected.
-            p [ class "writing-assistant__hint" ]
-                [ text "The writing assistant is offline right now — your draft still saves and publishes." ]
-
-          else
-            text ""
+        , viewInputNote model unavailable
         ]
+
+
+{-| The single note under the input: the offline hint when the backend is down,
+or a live cold-start countdown when a turn came back "warming", else nothing.
+-}
+viewInputNote : Model -> Bool -> Html Msg
+viewInputNote model unavailable =
+    if unavailable then
+        -- Proactive: the separate dialogue service is down, so say so up front
+        -- rather than letting the author send a turn that can only refuse.
+        p [ class "writing-assistant__hint" ]
+            [ text "The writing assistant is offline right now — your draft still saves and publishes." ]
+
+    else
+        case model.warming of
+            Just seconds ->
+                p [ class "writing-assistant__hint" ]
+                    [ text ("Warming up — try again in " ++ formatCountdown seconds ++ ".") ]
+
+            Nothing ->
+                text ""
+
+
+{-| Seconds as `M:SS` for the warm-up countdown, e.g. 118 → "1:58".
+-}
+formatCountdown : Int -> String
+formatCountdown totalSeconds =
+    let
+        minutes =
+            totalSeconds // 60
+
+        seconds =
+            modBy 60 totalSeconds
+
+        pad n =
+            if n < 10 then
+                "0" ++ String.fromInt n
+
+            else
+                String.fromInt n
+    in
+    String.fromInt minutes ++ ":" ++ pad seconds

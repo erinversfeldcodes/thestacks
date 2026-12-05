@@ -3843,6 +3843,15 @@ subscriptions model =
                 PageMarketplaceCreate _ ->
                     gotListingDraft (CreateListingMsg << CreateListing.DraftLoaded)
 
+                PageBlogEditor editorModel ->
+                    -- Only while a dialogue cold-start is counting down; no idle
+                    -- timer otherwise.
+                    if BlogEditor.countingDown editorModel then
+                        Time.every 1000 (\_ -> BlogEditorMsg BlogEditor.CountdownTick)
+
+                    else
+                        Sub.none
+
                 _ ->
                     Sub.none
         ]

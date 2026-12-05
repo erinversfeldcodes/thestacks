@@ -32,6 +32,7 @@ defmodule Stacks.AI.ModalDialogueClient do
   alias Stacks.Costs
 
   @path "/respond"
+  @warmup_path "/warmup"
 
   @default_max_tokens 256
 
@@ -72,6 +73,31 @@ defmodule Stacks.AI.ModalDialogueClient do
     case Budget.check_budget(:modal) do
       :ok -> :ok
       {:error, _limit} -> {:error, :budget_exceeded}
+    end
+  end
+
+  @impl true
+  @spec warmup() :: :ok | {:error, term()}
+  def warmup do
+    # A pre-wake, NOT a turn: no fuse check (the point is to START warming, so a
+    # cold/blown state should not block it) and no budget charge (the author's
+    # real turn is metered; the wake it would pay anyway is not double-counted).
+    # Short timeout — `/warmup` spawns the load and returns 202 in milliseconds.
+    req =
+      Finch.build(
+        :post,
+        base_url() <> @warmup_path,
+        [
+          {"content-type", "application/json"},
+          {"X-Internal-Token", auth_token("POST", @warmup_path)}
+        ],
+        ""
+      )
+
+    case Finch.request(req, Stacks.Finch, receive_timeout: 10_000, request_timeout: 10_000) do
+      {:ok, %Finch.Response{status: 202}} -> :ok
+      {:ok, %Finch.Response{status: status}} -> {:error, {:warmup_rejected, status}}
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -117,11 +143,18 @@ defmodule Stacks.AI.ModalDialogueClient do
         parse_success(resp_body)
 
       {:ok, %Finch.Response{status: status, body: resp_body}} when status >= 500 ->
-        # The front door answered but the GPU dispatch failed. One is a blip;
-        # sustained 5xx is an outage, so melt — five within the window opens the
-        # circuit and subsequent turns fast-fail as unavailable.
-        Stacks.CircuitBreakers.melt(@fuse_name)
-        parse_error(status, resp_body)
+        result = parse_error(status, resp_body)
+
+        case result do
+          # A 503 "warming" is a cold-start in progress — recovery, not an
+          # outage — so it must NOT melt the circuit (that would compound a
+          # normal cold start into a blown fuse). Every other 5xx is the GPU
+          # dispatch failing; sustained 5xx melts and opens the circuit.
+          {:error, {:dialogue_warming, _}} -> :ok
+          _ -> Stacks.CircuitBreakers.melt(@fuse_name)
+        end
+
+        result
 
       {:ok, %Finch.Response{status: status, body: resp_body}} ->
         # A 4xx is a DETERMINISTIC request error (HMAC clock-skew → 401, an
@@ -159,6 +192,12 @@ defmodule Stacks.AI.ModalDialogueClient do
   # body in a log" rule simple to audit.
   defp parse_error(status, resp_body) do
     case Jason.decode(resp_body) do
+      # The cold-start-in-progress signal: distinct from a failure, carrying the
+      # retry estimate the UI counts down against.
+      {:ok, %{"error" => "warming", "retry_after_seconds" => seconds}}
+      when is_integer(seconds) ->
+        {:error, {:dialogue_warming, seconds}}
+
       {:ok, %{"error" => message}} when is_binary(message) ->
         {:error, {:dialogue_service_error, status, message}}
 

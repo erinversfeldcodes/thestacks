@@ -313,4 +313,43 @@ sessionExpiryStillSettlesTheFlag =
                               Query.hasNot [ Selector.text "Add a title and some text before publishing." ]
                             ]
             ]
+        , describe "the dialogue cold-start countdown"
+            [ test "a warming reply starts the countdown and holds the prompt for a one-tap retry" <|
+                \_ ->
+                    let
+                        ( model, _, _ ) =
+                            Editor.update
+                                (ChatReceived (Err (Http.BadBody "dialogue_warming:120")))
+                                { editModel | chatPending = Just "What's my weakest claim?" }
+                                token
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (Just 120) model.warming
+                        , \_ -> Expect.equal "What's my weakest claim?" model.chatInput
+                        , \_ -> Expect.equal Nothing model.chatPending
+                        , \_ -> Expect.equal True (Editor.countingDown model)
+                        ]
+                        ()
+            , test "CountdownTick ticks down and clears at zero (ending the countdown)" <|
+                \_ ->
+                    let
+                        ( m2, _, _ ) =
+                            Editor.update CountdownTick { editModel | warming = Just 2 } token
+
+                        ( m3, _, _ ) =
+                            Editor.update CountdownTick m2 token
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (Just 1) m2.warming
+                        , \_ -> Expect.equal Nothing m3.warming
+                        , \_ -> Expect.equal False (Editor.countingDown m3)
+                        ]
+                        ()
+            , test "the countdown is shown as M:SS while warming" <|
+                \_ ->
+                    { editModel | warming = Just 118 }
+                        |> Editor.view
+                        |> Query.fromHtml
+                        |> Query.has [ Selector.exactText "Warming up — try again in 1:58." ]
+            ]
         ]

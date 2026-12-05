@@ -33,6 +33,12 @@ defmodule Stacks.AI.MockDialogueClient do
     get_response({:ok, @default})
   end
 
+  @impl true
+  def warmup do
+    record({:warmup})
+    :ok
+  end
+
   defp get_response(default) do
     case Process.get(__MODULE__) do
       nil -> default

@@ -97,6 +97,18 @@ defmodule Stacks.AI.ModalDialogueClientTest do
       assert {:ok, "a grounded answer"} = ModalDialogueClient.complete("prompt", user_id: "u")
     end
 
+    test "warmup/0 POSTs the wake and returns :ok on 202" do
+      __MODULE__.StubDialogue.respond(202, %{"status" => "warming"})
+
+      assert :ok = ModalDialogueClient.warmup()
+    end
+
+    test "warmup/0 surfaces a non-202 as an error, never raising" do
+      __MODULE__.StubDialogue.respond(503, %{"error" => "down"})
+
+      assert {:error, {:warmup_rejected, 503}} = ModalDialogueClient.warmup()
+    end
+
     test "a non-200 surfaces the service error, not a crash" do
       __MODULE__.StubDialogue.respond(500, %{"error" => "model unavailable"})
 
@@ -189,6 +201,21 @@ defmodule Stacks.AI.ModalDialogueClientTest do
       # Still surfaces the service error itself, not a masquerading :circuit_open.
       assert {:error, {:dialogue_service_error, 400, "bad request"}} =
                ModalDialogueClient.complete("p", [])
+    end
+
+    test "a 503 warming is {:dialogue_warming, seconds} and does NOT open the circuit" do
+      __MODULE__.StubDialogue.respond(503, %{
+        "error" => "warming",
+        "retry_after_seconds" => 120
+      })
+
+      assert {:error, {:dialogue_warming, 120}} = ModalDialogueClient.complete("p", [])
+
+      # A cold start is recovery-in-progress, not an outage: repeated warming
+      # must never blow the fuse (that would turn a normal cold start into an
+      # outage-for-everyone).
+      for _ <- 1..10, do: ModalDialogueClient.complete("p", [])
+      assert :ok = :fuse.ask(:dialogue_fuse, :sync)
     end
   end
 

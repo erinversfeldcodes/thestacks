@@ -103,6 +103,7 @@ modelWith chatLog =
     , assistantOpen = True
     , writingAssistantAvailable = True
     , restoredCount = 0
+    , warming = Nothing
     }
 
 

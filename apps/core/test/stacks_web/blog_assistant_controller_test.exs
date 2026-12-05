@@ -50,6 +50,25 @@ defmodule StacksWeb.BlogAssistantControllerTest do
       assert conn.resp_body =~ "event: done"
     end
 
+    test "a warming (cold-starting) backend streams dialogue_warming with the retry estimate",
+         %{conn: conn} do
+      user = insert(:user)
+      Consent.grant_consent(user.id, "writing_assistant")
+      MockDialogueClient.put_response({:error, {:dialogue_warming, 120}})
+      on_exit(&MockDialogueClient.clear/0)
+
+      conn =
+        conn
+        |> authed(user)
+        |> post("/api/blog/posts/#{Ecto.UUID.generate()}/chat", %{prompt: "hello"})
+
+      assert conn.status == 200
+      assert conn.resp_body =~ "event: error"
+      assert conn.resp_body =~ "dialogue_warming:120"
+      # Warming is recoverable, distinct from the unavailable/offline reason.
+      refute conn.resp_body =~ "dialogue_unavailable"
+    end
+
     test "with the dialogue backend unconfigured: a clean unavailable error, never a 500 or a message",
          %{conn: conn} do
       user = insert(:user)
@@ -108,6 +127,23 @@ defmodule StacksWeb.BlogAssistantControllerTest do
       assert conn.status == 200
       assert conn.resp_body =~ "event: error"
       refute conn.resp_body =~ "dialogue_unavailable"
+    end
+
+    test "warmup pre-wakes the backend for a consented author (202)", %{conn: conn} do
+      user = insert(:user)
+      Consent.grant_consent(user.id, "writing_assistant")
+
+      conn = conn |> authed(user) |> post("/api/blog/assistant/warmup")
+
+      assert conn.status == 202
+    end
+
+    test "warmup WITHOUT writing_assistant consent is gated (403)", %{conn: conn} do
+      user = insert(:user)
+
+      conn = conn |> authed(user) |> post("/api/blog/assistant/warmup")
+
+      assert json_response(conn, 403)
     end
 
     test "a public-grounded turn streams grounded_source=public and the cited sources",

@@ -114,6 +114,17 @@ defmodule StacksWeb.BlogAssistantController do
     json(conn, %{turns: Enum.map(turns, &turn_json/1)})
   end
 
+  @doc """
+      Pre-wake the dialogue backend. The editor calls this when an author opens
+      it (consented blog-writing only — the controller's consent plug gates it),
+      so the scale-to-zero model warms while they write. Fire-and-forget: always
+      202, regardless of whether a backend is configured or the wake dispatched.
+  """
+  def warmup(conn, _params) do
+    _ = Assistant.warmup()
+    send_resp(conn, 202, "")
+  end
+
   defp turn_json(turn) do
     %{
       "prompt" => turn.prompt,
@@ -172,6 +183,10 @@ defmodule StacksWeb.BlogAssistantController do
   end
 
   defp reason_string({:budget_exceeded, limit}), do: "budget_exceeded:#{limit}"
+
+  # The GPU is cold-starting: a RECOVERABLE wait, not an outage. Carry the retry
+  # estimate so the editor counts down to it rather than showing "offline".
+  defp reason_string({:dialogue_warming, seconds}), do: "dialogue_warming:#{seconds}"
 
   # An UNREACHABLE dialogue backend — a transport error (connection refused, DNS,
   # a dropped/closed socket, a hung request) or an open circuit — is an OUTAGE of

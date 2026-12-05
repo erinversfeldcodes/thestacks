@@ -169,6 +169,23 @@ defmodule Stacks.WritingAssistant.Assistant do
     end
   end
 
+  @doc """
+      Best-effort pre-wake of the dialogue backend. The blog editor calls this
+      when an author opens it (and reopens the assistant), so the scale-to-zero
+      model is loading while they write and is warm by the time they ask. A
+      no-op when no backend is configured; never raises — the author's real turn
+      wakes it regardless.
+  """
+  @spec warmup() :: :ok | {:error, term()}
+  def warmup do
+    case dialogue_client() do
+      nil -> :ok
+      client -> client.warmup()
+    end
+  rescue
+    error -> {:error, error}
+  end
+
   # Records what the turn DID, never what it said — a prompt hash plus the
   # outcome, grounding, span COUNT and latency. Best-effort (`TurnLog.record`
   # rescues), so a logging failure never changes the turn the reader sees.

@@ -46,10 +46,13 @@ done
 # counter's documentation and the metric's description state, and the whole
 # point is to compare them against the router — so reading them out of the
 # counter would make the gate agree with itself.
-EXPECTED_STATE_CHANGING=100
+# 100 → 101 / 90 → 91 on 2026-12-05: POST /api/blog/assistant/warmup — the blog
+# editor's dialogue warm-up — is a new state-changing, CSRF-in-scope route (same
+# authenticated+consent pipeline as chat/nudge), so both totals rise by one.
+EXPECTED_STATE_CHANGING=101
 EXPECTED_PARTNER=4
 EXPECTED_TEST_HELPERS=6
-EXPECTED_IN_SCOPE=90
+EXPECTED_IN_SCOPE=91
 
 MANIFEST="docs/csrf-scope.generated.md"
 MODE="${1:-check}"

@@ -240,6 +240,7 @@ defmodule CoreWeb.Router do
     post "/blog/posts/:id/nudge", BlogAssistantController, :nudge
     post "/blog/posts/:id/feedback", BlogAssistantController, :feedback
     get "/blog/posts/:id/assistant/turns", BlogAssistantController, :turns
+    post "/blog/assistant/warmup", BlogAssistantController, :warmup
   end
 
   scope "/api", StacksWeb do

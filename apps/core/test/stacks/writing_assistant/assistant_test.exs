@@ -61,6 +61,20 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     assert {:error, :dialogue_unavailable} = Assistant.respond(user.id, "Write my next chapter.")
   end
 
+  test "warmup/0 pre-wakes the configured dialogue client" do
+    MockDialogueClient.clear()
+    assert :ok = Assistant.warmup()
+    assert [{:warmup}] = MockDialogueClient.sent()
+  end
+
+  test "warmup/0 is a no-op (never an error) when no dialogue backend is configured" do
+    prev = Application.get_env(:core, :dialogue_client)
+    Application.put_env(:core, :dialogue_client, nil)
+    on_exit(fn -> Application.put_env(:core, :dialogue_client, prev) end)
+
+    assert :ok = Assistant.warmup()
+  end
+
   test "a blown dialogue circuit is unavailable even when a backend is configured" do
     user = insert(:user)
 

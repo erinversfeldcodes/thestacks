@@ -60,7 +60,11 @@ EXPECTED_POPULATION=45
 # writing-assistant conversation — `init` GETs the turns through `Effect.perform`
 # alongside the existing post-load, one genuine new authenticated-READ site in a
 # module that already holds a seam, not a conversion.
-MAX_TOTAL_SITES=100
+# ⚖️ 100 → 101 on 2026-12-05: the blog editor warms the dialogue backend when it
+# opens (and when the assistant panel opens) — one genuine new authenticated
+# fire-and-forget WRITE site, factored into a single `warmupCmd` so the three
+# call sites share one `Effect.perform`, in a module that already holds a seam.
+MAX_TOTAL_SITES=101
 
 mode="${1:-}"
 
