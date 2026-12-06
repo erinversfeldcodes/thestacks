@@ -168,6 +168,11 @@ One session per post. Turns accumulate as the draft evolves. Sessions older than
 
 ## 4. Model Stack
 
+> **Superseded (2026-12):** the dialogue + embedding models moved to **Modal**
+> (self-hosted, scale-to-zero), and text-LLM inference (judge/scoring) moved to
+> the **Neon AI Gateway** — see [`docs/ai-inference.md`](ai-inference.md). The
+> "Together AI" references below are the original design and are kept as history.
+
 All models served via Together AI. No second vendor.
 
 | Role | Model ID | Why |
