@@ -22,6 +22,7 @@ defmodule Stacks.AI.MockDialogueClient do
   @behaviour Stacks.AI.DialogueClientBehaviour
 
   @sent_key {__MODULE__, :sent}
+  @queue_key {__MODULE__, :queue}
 
   # A generic coaching line — non-empty, a binary, and NOT a reproduction of any
   # retrieved span, so the output gate's verbatim check passes over it.
@@ -30,7 +31,19 @@ defmodule Stacks.AI.MockDialogueClient do
   @impl true
   def complete(prompt, opts \\ []) do
     record({:complete, prompt, opts})
-    get_response({:ok, @default})
+
+    # A queued response (via `put_responses/1`) is consumed in order — so a test
+    # can give the FIRST call one answer and the SECOND another, which is what the
+    # verbatim-retry path needs. When the queue is empty it falls back to the
+    # single `put_response/1` value, or the canned default.
+    case Process.get(@queue_key) do
+      [next | rest] ->
+        Process.put(@queue_key, rest)
+        next
+
+      _ ->
+        get_response({:ok, @default})
+    end
   end
 
   @impl true
@@ -61,10 +74,15 @@ defmodule Stacks.AI.MockDialogueClient do
   @spec put_response({:ok, String.t()} | {:error, term()}) :: term()
   def put_response(response), do: Process.put(__MODULE__, response)
 
+  @doc "Register responses consumed in order, one per `complete/2` call."
+  @spec put_responses([{:ok, String.t()} | {:error, term()}]) :: term()
+  def put_responses(responses) when is_list(responses), do: Process.put(@queue_key, responses)
+
   @doc "Clear registered responses and the record of calls for the current process."
   @spec clear() :: term()
   def clear do
     Process.delete(@sent_key)
+    Process.delete(@queue_key)
     Process.delete(__MODULE__)
   end
 end

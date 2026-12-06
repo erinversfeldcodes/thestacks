@@ -47,6 +47,9 @@ defmodule Stacks.WritingAssistant.Assistant do
   # topical phrase, never a sentence lifted from the draft (the §4b leak cap).
   @max_public_queries 4
   @max_query_chars 120
+  # Regenerate at most this many times when the verbatim gate blocks, before
+  # abstaining — a strict gate without a retry abstains too eagerly on public turns.
+  @verbatim_retries 1
   # The dialogue model runs on its OWN serverless model, set here and read by
   # both the generation call and the controller's session stamp so the two never
   # disagree. Deliberately NOT `TogetherClient`'s shared `@model`: that seam also
@@ -258,13 +261,45 @@ defmodule Stacks.WritingAssistant.Assistant do
     spans = Enum.map(results, & &1.chunk_text)
     grounding = ground(user_id, spans, draft, prompt, opts)
 
-    case dialogue_client().complete(frame(grounding.context, draft, prompt),
-           model: dialogue_model(),
-           user_id: user_id
-         ) do
-      {:ok, response} -> gate(response, spans, grounding)
-      {:error, reason} -> {:error, reason}
+    complete_gated(
+      frame(grounding.context, draft, prompt),
+      spans,
+      grounding,
+      user_id,
+      @verbatim_retries
+    )
+  end
+
+  # Generate, then run the verbatim gate — but regenerate ONCE before abstaining.
+  # A verbatim block is usually the 8B paraphrasing its grounding too closely, and
+  # the gate's threshold is deliberately strict; abstaining on the first draw turns
+  # that strictness into a frequent dead end on public-grounded turns. The gate is
+  # NOT loosened — only abstains if EVERY attempt reproduces.
+  #
+  # ⚠️ Generation is GREEDY (do_sample=False in serve.py), so a bare retry returns
+  # the identical blocked text. The retry therefore changes the INPUT — it appends
+  # a paraphrase instruction — which both varies the greedy output and targets the
+  # exact cause of the block.
+  defp complete_gated(frame, spans, grounding, user_id, attempts_left) do
+    case dialogue_client().complete(frame, model: dialogue_model(), user_id: user_id) do
+      {:ok, response} ->
+        case OutputGate.verbatim(response, grounding.texts) do
+          {:block, :verbatim, _run} when attempts_left > 0 ->
+            complete_gated(paraphrase_retry(frame), spans, grounding, user_id, attempts_left - 1)
+
+          verdict ->
+            gate_result(verdict, response, spans, grounding)
+        end
+
+      {:error, reason} ->
+        {:error, reason}
     end
+  end
+
+  defp paraphrase_retry(frame) do
+    frame <>
+      "\n\n(Your previous reply reused wording from the material above. Rewrite it " <>
+      "entirely in your own words — same substance, no borrowed phrases.)"
   end
 
   # §4c three-state grounding. The author's own corpus (§4a) is PRIVILEGED: when
@@ -448,27 +483,25 @@ defmodule Stacks.WritingAssistant.Assistant do
   # pointed at whichever texts grounded the turn (`grounding.texts` — corpus
   # spans, fetched public text, or none). Reproducing a public source abstains
   # exactly as reproducing the author's own prose does.
-  defp gate(response, spans, grounding) do
-    case OutputGate.verbatim(response, grounding.texts) do
-      {:block, :verbatim, _run} ->
-        {:ok,
-         %{
-           response: @abstain,
-           spans: spans,
-           refused: :verbatim,
-           grounded_source: grounding.source,
-           public_sources: grounding.public_sources
-         }}
+  defp gate_result({:block, :verbatim, _run}, _response, spans, grounding) do
+    {:ok,
+     %{
+       response: @abstain,
+       spans: spans,
+       refused: :verbatim,
+       grounded_source: grounding.source,
+       public_sources: grounding.public_sources
+     }}
+  end
 
-      :ok ->
-        {:ok,
-         %{
-           response: response,
-           spans: spans,
-           grounded: OutputGate.faithfulness(response, grounding.texts) == :ok,
-           grounded_source: grounding.source,
-           public_sources: grounding.public_sources
-         }}
-    end
+  defp gate_result(:ok, response, spans, grounding) do
+    {:ok,
+     %{
+       response: response,
+       spans: spans,
+       grounded: OutputGate.faithfulness(response, grounding.texts) == :ok,
+       grounded_source: grounding.source,
+       public_sources: grounding.public_sources
+     }}
   end
 end

@@ -389,4 +389,37 @@ defmodule Stacks.WritingAssistant.AssistantTest do
              "with planning down, the public arm falls back to the prompt as a single query"
     end
   end
+
+  describe "the verbatim gate retries once before abstaining" do
+    test "a block on the first draw is retried, and a clean paraphrase is served (no abstain)" do
+      user = insert(:user)
+      span = "the moors were cold and misty at dawn and the heather bent low over the path"
+      seed_chunk(user.id, span)
+
+      # First draw reproduces the grounding span (verbatim block); the retry — with
+      # the appended paraphrase instruction — comes back clean.
+      MockDialogueClient.put_responses([
+        {:ok, span},
+        {:ok, "You are reaching for a bleak, hushed dawn — what feeling should it carry?"}
+      ])
+
+      {:ok, result} = Assistant.respond(user.id, "what am I evoking in this opening?")
+
+      refute result[:refused] == :verbatim
+      assert result.response =~ "bleak"
+    end
+
+    test "it abstains only after the retry ALSO reproduces the grounding" do
+      user = insert(:user)
+      span = "the moors were cold and misty at dawn and the heather bent low over the path"
+      seed_chunk(user.id, span)
+
+      MockDialogueClient.put_responses([{:ok, span}, {:ok, span}])
+
+      {:ok, result} = Assistant.respond(user.id, "what am I evoking here?")
+
+      assert result.refused == :verbatim
+      assert result.response =~ "won't reproduce"
+    end
+  end
 end
