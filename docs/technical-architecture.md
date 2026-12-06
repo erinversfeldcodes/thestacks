@@ -67,7 +67,6 @@ The Stacks is an open-source, self-hosted book management and discovery platform
 | Service | Role | Cost |
 |---------|------|------|
 | **Modal** | Serverless GPU inference for the vision service. Chosen over Together AI and Replicate because Modal caches container images between invocations, reducing cold start from 2–3 minutes (raw GPU allocation) to ~15–30 seconds. Demonstrating self-hosted model deployment is a project goal; managed vision APIs (Claude, GPT-4V) were ruled out for this reason. Keep-warm strategies (periodic pings) were ruled out as an anti-pattern. See [Fly.io Deployment Constraints](#flyio-deployment-constraints) for context on why cold start matters. | Pay-per-second GPU time |
-| **Neon AI Gateway** | Text-LLM inference — source scoring, book association, and the writing-assistant eval judge. One branch-scoped Neon credential for the open-model catalogue, scale-to-zero, OpenAI-compatible. Replaced direct Together AI (that account had no serverless access). **Open models only.** See [`docs/ai-inference.md`](ai-inference.md). | Prepaid AI Gateway credits |
 | **Open Library API** | ISBN resolution, book metadata, subject classifications | Free, open source |
 | **Google Books API** | Fallback ISBN resolution | Free tier |
 | **Brave Search API** | Primary search for source discovery | Free tier: 2k queries/mo; Paid: $3/1k |
