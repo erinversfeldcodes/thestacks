@@ -25,27 +25,36 @@ defmodule Mix.Tasks.Eval.Assistant do
   use Mix.Task
 
   alias Stacks.AI.TogetherClient
-  alias Stacks.WritingAssistant.GoldenEval
+  alias Stacks.WritingAssistant.{Assistant, GoldenEval}
 
   @golden_path "priv/eval/assistant_golden.exs"
   @baseline_path "priv/eval/assistant_baseline.json"
 
   @impl Mix.Task
   def run(argv) do
-    {opts, _, _} = OptionParser.parse(argv, strict: [record: :boolean])
+    {opts, _, _} =
+      OptionParser.parse(argv, strict: [record: :boolean, judge: :boolean, live: :boolean])
 
     golden = load_golden()
-    turns = golden.turns
 
-    if turns == [] do
+    if golden.turns == [] do
       Mix.raise(
         "empty golden set: a run over nothing scores 0/0 and reports no regression, " <>
           "which is a gate passing because it tested nothing."
       )
     end
 
-    model = model_stamp(golden)
-    results = GoldenEval.score(turns)
+    live? = opts[:live] || false
+    judge? = opts[:judge] || false
+
+    # --live regenerates each turn's response through the REAL pipeline (retrieval
+    # + the dialogue model), so the eval measures what the deployed assistant
+    # actually says — not a response captured once and frozen. This is what closes
+    # the blind spot: the stored-response scorers can only ever judge a generator
+    # handed correct grounding, never whether the live path fetched any.
+    turns = if live?, do: regenerate(golden.turns), else: golden.turns
+    model = model_stamp(golden, live?)
+    results = GoldenEval.score(turns, judge: judge?)
     report(results, model)
 
     if opts[:record], do: record(results, model, golden.placeholder), else: gate(results, model)
@@ -56,13 +65,34 @@ defmodule Mix.Tasks.Eval.Assistant do
     golden
   end
 
-  defp model_stamp(%{placeholder: true}), do: "canned"
-  defp model_stamp(_), do: TogetherClient.model()
+  # Run each golden scenario through the live assistant. The user id is ephemeral
+  # (no corpus of its own), so the turn grounds on its `draft` + the public arm —
+  # exactly the path a real author's chat takes. A turn that errors keeps a marked
+  # response so the scorers fail it rather than silently dropping it.
+  defp regenerate(turns) do
+    Enum.map(turns, fn turn ->
+      # The author's text the question is about: an explicit `draft` when the case
+      # carries one, else the case's own chunks — which ARE the author's writing —
+      # joined into a draft. Without this an ephemeral eval user has nothing to
+      # ground on and every "what is my thesis?" turn is correctly but uselessly
+      # answered from generic public search.
+      draft = Map.get(turn, :draft) || Enum.join(Map.get(turn, :chunks, []), "\n\n")
+
+      case Assistant.respond(Ecto.UUID.generate(), turn.prompt, draft: draft) do
+        {:ok, result} -> %{turn | response: result.response}
+        {:error, reason} -> %{turn | response: "[[eval: respond failed: #{inspect(reason)}]]"}
+      end
+    end)
+  end
+
+  defp model_stamp(%{placeholder: true}, false), do: "canned"
+  defp model_stamp(_golden, true), do: Assistant.dialogue_model()
+  defp model_stamp(_golden, false), do: TogetherClient.model()
 
   defp report(results, model) do
     Mix.shell().info("eval.assistant (model=#{model})")
 
-    for dimension <- GoldenEval.dimensions() do
+    for dimension <- Enum.sort(Map.keys(results)) do
       counts = results[dimension]
       Mix.shell().info("  #{dimension}: #{counts.passed}/#{counts.total}")
     end

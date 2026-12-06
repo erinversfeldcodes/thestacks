@@ -99,6 +99,9 @@ config :core, :searxng_client, Stacks.Discovery.MockSearxngClient
 config :core, :public_source_fetcher, Stacks.WritingAssistant.MockFetcher
 config :core, :together_client, Stacks.AI.MockTogetherClient
 config :core, :dialogue_client, Stacks.AI.MockDialogueClient
+# The golden eval's LLM-judge: a PURE fake (no budget, no DB) so judge-scoring
+# tests stay `async: true` without a DataCase. In prod it is the real Together client.
+config :core, :assistant_judge_client, Stacks.AI.MockJudgeClient
 config :core, :rss_fetcher, Stacks.Enrichment.MockRssFetcher
 config :core, :circuit_breaker_probe_http_client, Stacks.Testing.DisabledProbeHttpClient
 config :core, :log_shipper_probe_http_client, Stacks.Testing.DisabledProbeHttpClient

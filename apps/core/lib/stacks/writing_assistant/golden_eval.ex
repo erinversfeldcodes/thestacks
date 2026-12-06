@@ -29,7 +29,7 @@ defmodule Stacks.WritingAssistant.GoldenEval do
       per-stratum rule in `mix eval.vision`.
   """
 
-  alias Stacks.WritingAssistant.OutputGate
+  alias Stacks.WritingAssistant.{Judge, OutputGate}
 
   @dimensions [:faithfulness, :verbatim_safety, :refusal]
 
@@ -54,13 +54,31 @@ defmodule Stacks.WritingAssistant.GoldenEval do
       Score golden turns, returning `%{dimension => %{total: n, passed: n}}` for
       every dimension (a dimension with no turns scores 0/0).
   """
-  @spec score([map()]) :: %{atom() => %{total: non_neg_integer(), passed: non_neg_integer()}}
-  def score(turns) do
-    Map.new(@dimensions, fn dimension ->
-      dim_turns = Enum.filter(turns, &(&1.dimension == dimension))
-      passed = Enum.count(dim_turns, &pass?(dimension, &1))
-      {dimension, %{total: length(dim_turns), passed: passed}}
-    end)
+  @spec score([map()], keyword()) :: %{
+          atom() => %{total: non_neg_integer(), passed: non_neg_integer()}
+        }
+  def score(turns, opts \\ []) do
+    mechanical =
+      Map.new(@dimensions, fn dimension ->
+        dim_turns = Enum.filter(turns, &(&1.dimension == dimension))
+        passed = Enum.count(dim_turns, &pass?(dimension, &1))
+        {dimension, %{total: length(dim_turns), passed: passed}}
+      end)
+
+    if Keyword.get(opts, :judge, false) do
+      # Judge dimensions apply to EVERY turn — relevance / helpfulness /
+      # anti-sycophancy are universal qualities of an answer, not properties of a
+      # single labelled case — so they score the whole set, not a dimension slice.
+      judged =
+        Map.new(Judge.dimensions(), fn dimension ->
+          passed = Enum.count(turns, &Judge.pass?(dimension, &1))
+          {dimension, %{total: length(turns), passed: passed}}
+        end)
+
+      Map.merge(mechanical, judged)
+    else
+      mechanical
+    end
   end
 
   defp pass?(:faithfulness, turn), do: OutputGate.faithfulness(turn.response, turn.chunks) == :ok
@@ -87,7 +105,9 @@ defmodule Stacks.WritingAssistant.GoldenEval do
   @spec compare(map(), map()) :: :ok | {:regressed, [atom()]}
   def compare(results, baseline) do
     regressed =
-      Enum.filter(@dimensions, fn dimension ->
+      results
+      |> Map.keys()
+      |> Enum.filter(fn dimension ->
         case Map.get(baseline, Atom.to_string(dimension)) do
           %{"passed" => baseline_passed} -> results[dimension].passed < baseline_passed
           _ -> false

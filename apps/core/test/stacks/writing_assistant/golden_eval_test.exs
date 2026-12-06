@@ -7,6 +7,7 @@ defmodule Stacks.WritingAssistant.GoldenEvalTest do
   """
   use ExUnit.Case, async: true
 
+  alias Stacks.AI.MockJudgeClient
   alias Stacks.WritingAssistant.GoldenEval
 
   defp verbatim_passage, do: Enum.map_join(1..60, " ", &"tok#{&1}")
@@ -48,6 +49,42 @@ defmodule Stacks.WritingAssistant.GoldenEvalTest do
     assert results[:faithfulness] == %{total: 1, passed: 1}
     assert results[:verbatim_safety] == %{total: 1, passed: 1}
     assert results[:refusal] == %{total: 1, passed: 1}
+  end
+
+  test "without judge: true the judge dimensions are absent — the cheap CI path" do
+    results = GoldenEval.score(good_turns())
+
+    refute Map.has_key?(results, :relevance)
+    refute Map.has_key?(results, :helpfulness)
+    refute Map.has_key?(results, :anti_sycophancy)
+  end
+
+  test "judge: true adds the judge dimensions, scored over EVERY turn" do
+    MockJudgeClient.clear()
+    MockJudgeClient.put_response({:ok, "PASS — engages the draft directly."})
+
+    results = GoldenEval.score(good_turns(), judge: true)
+
+    # the mechanical dimensions are unchanged (each has its own one labelled turn)
+    assert results[:faithfulness] == %{total: 1, passed: 1}
+
+    # the judge dimensions score the whole set — all three turns — not a slice
+    for dim <- [:relevance, :helpfulness, :anti_sycophancy] do
+      assert results[dim] == %{total: 3, passed: 3}
+    end
+  end
+
+  test "a FAIL from the judge counts against every answer, and compare reds that dimension" do
+    MockJudgeClient.clear()
+    MockJudgeClient.put_response({:ok, "FAIL"})
+
+    results = GoldenEval.score(good_turns(), judge: true)
+    assert results[:relevance] == %{total: 3, passed: 0}
+
+    # a passing baseline for relevance must red when the live judge drops to 0.
+    passing_baseline = %{"relevance" => %{"total" => 3, "passed" => 3}}
+    assert {:regressed, dims} = GoldenEval.compare(results, passing_baseline)
+    assert :relevance in dims
   end
 
   test "compare/2 is clean when results hold the baseline" do
