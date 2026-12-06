@@ -542,7 +542,7 @@ update msg model maybeToken =
                     else
                         ( { model | chatInput = "", chatPending = Just prompt }
                         , Effect.perform
-                            (Effect.authed (Api.chatRequest postId prompt)
+                            (Effect.authed (Api.chatRequest postId prompt model.body)
                                 token
                                 { onExpired = SessionExpiryDetected
                                 , onResponse = Api.resolveChat >> ChatReceived

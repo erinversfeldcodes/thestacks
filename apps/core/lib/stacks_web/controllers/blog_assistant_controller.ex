@@ -19,9 +19,14 @@ defmodule StacksWeb.BlogAssistantController do
 
   plug StacksWeb.Plugs.ConsentCheck, feature: "writing_assistant"
 
-  def chat(conn, %{"id" => post_id, "prompt" => prompt}) when is_binary(prompt) do
+  def chat(conn, %{"id" => post_id, "prompt" => prompt} = params) when is_binary(prompt) do
     user = Guardian.Plug.current_resource(conn)
     session = ensure_session(user.id, post_id)
+    # The author's live draft, sent by the editor with every turn (parity with
+    # `nudge`). Without it the assistant answers blind — it cannot see which books
+    # the draft names or what it argues. The server trusts the client's live text
+    # rather than the last-saved row so unsaved edits are grounded too.
+    draft = Map.get(params, "draft")
 
     conn =
       conn
@@ -30,7 +35,7 @@ defmodule StacksWeb.BlogAssistantController do
       |> send_chunked(200)
       |> sse("ack", %{"post_id" => post_id})
 
-    case Assistant.respond(user.id, prompt, session_id: session.id) do
+    case Assistant.respond(user.id, prompt, draft: draft, session_id: session.id) do
       {:ok, result} ->
         # Persist the turn so returning to this draft restores the conversation.
         # Best-effort — never fails the turn the reader just saw.

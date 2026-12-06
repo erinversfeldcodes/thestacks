@@ -77,7 +77,10 @@ defmodule Stacks.WritingAssistant.DialogueSwitchTest do
     user = insert(:user)
     {:ok, _} = Assistant.respond(user.id, "What were the moors like at dawn?")
 
-    assert [{:complete, _prompt, opts}] = MockDialogueClient.sent()
+    # Two dialogue calls on the public path: the query-planning call, then the
+    # generation call. Both carry the model + user id; assert on the generation
+    # call, which is the last one made.
+    {:complete, _prompt, opts} = List.last(MockDialogueClient.sent())
     assert Keyword.get(opts, :model) == Assistant.dialogue_model()
     assert Keyword.get(opts, :user_id) == user.id
   end

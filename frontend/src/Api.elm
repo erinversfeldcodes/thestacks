@@ -1976,11 +1976,17 @@ Events — `ack`, then the gated `message`, then `done` — and the whole body
 arrives together, because the gated answer cannot stream before it exists. So
 `resolveChat` reads the finished body and lifts out the single `message` frame.
 -}
-chatRequest : String -> String -> RequestSpec
-chatRequest postId prompt =
+chatRequest : String -> String -> String -> RequestSpec
+chatRequest postId prompt draft =
     { method = "POST"
     , url = Api.Url.path [ "api", "blog", "posts", postId, "chat" ] []
-    , body = JsonBody (Encode.object [ ( "prompt", Encode.string prompt ) ])
+    , body =
+        JsonBody
+            (Encode.object
+                [ ( "prompt", Encode.string prompt )
+                , ( "draft", Encode.string draft )
+                ]
+            )
     }
 
 

@@ -251,7 +251,9 @@ defmodule Stacks.WritingAssistant.AssistantTest do
              ] = result.public_sources
 
       # the fetched text reached the model, framed as untrusted public quotation.
-      [{:complete, prompt, _opts} | _] = MockDialogueClient.sent()
+      # The generation call is the LAST dialogue call — the query-planning call
+      # for the public arm comes first.
+      {:complete, prompt, _opts} = List.last(MockDialogueClient.sent())
       assert prompt =~ "PUBLIC web sources"
       assert prompt =~ "landmark study of debt"
     end
@@ -304,6 +306,87 @@ defmodule Stacks.WritingAssistant.AssistantTest do
 
       assert result.refused == :verbatim
       assert result.grounded_source == :public
+    end
+  end
+
+  describe "draft grounding + the generated-query public arm" do
+    test "the author's draft reaches the model — chat grounds in what they are writing" do
+      user = insert(:user)
+
+      draft =
+        "Debt by David Graeber and Silvia Federici's Caliban and the Witch, read together."
+
+      {:ok, _} = Assistant.respond(user.id, "Which two books am I linking?", draft: draft)
+
+      # Without the draft in the frame the turn answers blind — this is the exact
+      # wiring that was broken. The generation call is the last dialogue call.
+      {:complete, prompt, _opts} = List.last(MockDialogueClient.sent())
+      assert prompt =~ draft
+    end
+
+    test "the public arm plans per-subject queries and searches each separately" do
+      user = insert(:user)
+
+      # The planner's output (one query per line). The mock hands the same text
+      # back for the generation call, which is harmless to this assertion.
+      MockDialogueClient.put_response(
+        {:ok, "graeber debt themes\nfederici caliban and the witch themes"}
+      )
+
+      MockBraveClient.put_response(
+        {:ok, [%{title: "t", url: "https://93.184.216.34/x", description: "d"}]}
+      )
+
+      MockFetcher.put("https://93.184.216.34/x", {:ok, @review_html})
+
+      {:ok, _} =
+        Assistant.respond(user.id, "Suggest a theme linking these.",
+          draft: "Graeber and Federici."
+        )
+
+      searched = MockBraveClient.searched()
+      assert "graeber debt themes" in searched
+      assert "federici caliban and the witch themes" in searched
+
+      assert length(searched) == 2,
+             "each subject is its own focused query, never one blended search"
+    end
+
+    test "a planned query too long to be a topical phrase is dropped (§4b: prose never leaves)" do
+      user = insert(:user)
+
+      long = String.duplicate("a private sentence from the draft that must not leak ", 4)
+      assert String.length(long) > 120
+
+      MockDialogueClient.put_response({:ok, "graeber debt themes\n" <> long})
+
+      MockBraveClient.put_response(
+        {:ok, [%{title: "t", url: "https://93.184.216.34/x", description: "d"}]}
+      )
+
+      MockFetcher.put("https://93.184.216.34/x", {:ok, @review_html})
+
+      {:ok, _} = Assistant.respond(user.id, "Help me.", draft: "Graeber and Federici.")
+
+      searched = MockBraveClient.searched()
+      assert "graeber debt themes" in searched
+
+      refute Enum.any?(searched, &(String.length(&1) > 120)),
+             "a query long enough to be a draft sentence must be dropped before it reaches search"
+    end
+
+    test "a planning failure degrades to the bare prompt, never blocking the turn" do
+      user = insert(:user)
+
+      # The same error is returned for the generation call too, so the turn itself
+      # errors — but the degraded search has already happened on the prompt.
+      MockDialogueClient.put_response({:error, :boom})
+      MockBraveClient.put_response({:ok, []})
+
+      Assistant.respond(user.id, "What links these books?", draft: "Graeber and Federici.")
+
+      assert MockBraveClient.searched() == ["What links these books?"],
+             "with planning down, the public arm falls back to the prompt as a single query"
     end
   end
 end

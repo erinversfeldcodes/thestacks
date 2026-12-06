@@ -35,6 +35,10 @@ defmodule Stacks.WritingAssistant.PublicSources do
 
   @search_limit 6
   @fetch_top_k 3
+  # The multi-query (generated-query) path fetches a few more than the single
+  # path — enough to cover several subjects — but stays bounded so a decomposed
+  # query set cannot balloon the fetch count.
+  @multi_fetch_top_k 4
   @min_text_chars 200
   @max_text_chars 4_000
   @fetch_task_timeout 9_000
@@ -58,6 +62,58 @@ defmodule Stacks.WritingAssistant.PublicSources do
     e ->
       Logger.warning("PublicSources.retrieve degraded to ungrounded: #{Exception.message(e)}")
       []
+  end
+
+  @doc """
+      Ground a SET of queries — the generated-query path for a draft-aware turn.
+      Each query is searched SEPARATELY (per-subject queries like "Graeber Debt
+      themes" + "Federici Caliban and the Witch themes" each return a focused,
+      rich set, where one blended query returns a muddied one), the hits are
+      interleaved so every query is represented before any is doubled up, deduped
+      by URL, and the top #{@multi_fetch_top_k} safe results are fetched and
+      extracted. Returns up to #{@multi_fetch_top_k} `source` maps, or `[]`.
+
+      §4b: only the GENERATED QUERIES reach the search engine — short topical
+      phrases naming the draft's subjects, never the draft's prose. The planner
+      that produces them caps their length for exactly this reason.
+  """
+  @spec retrieve_multi([String.t()], keyword()) :: [source()]
+  def retrieve_multi(queries, _opts \\ []) when is_list(queries) do
+    queries
+    |> Enum.filter(&(is_binary(&1) and String.trim(&1) != ""))
+    |> Enum.uniq()
+    |> Enum.map(&safe_results/1)
+    |> interleave()
+    |> Enum.uniq_by(&result_field(&1, :url))
+    |> Enum.take(@multi_fetch_top_k)
+    |> fetch_sources()
+  rescue
+    e ->
+      Logger.warning(
+        "PublicSources.retrieve_multi degraded to ungrounded: #{Exception.message(e)}"
+      )
+
+      []
+  end
+
+  # One query's safe search hits, capped — interleaving plus the global take then
+  # bound the total, so no single query can crowd the others out of the fetch set.
+  defp safe_results(query) do
+    query
+    |> web_search()
+    |> Enum.filter(&safe_url?(result_field(&1, :url)))
+    |> Enum.take(@multi_fetch_top_k)
+  end
+
+  # Round-robin the per-query result lists: sort every hit by its RANK WITHIN its
+  # own query (stable), so the merged head is "best of query 1, best of query 2,
+  # …" before any query's second hit. A plain concat-then-take would let the
+  # first query fill every slot.
+  defp interleave(result_lists) do
+    result_lists
+    |> Enum.flat_map(&Enum.with_index/1)
+    |> Enum.sort_by(fn {_result, rank} -> rank end)
+    |> Enum.map(fn {result, _rank} -> result end)
   end
 
   # Brave (a keyed API, reliable from any host) primary; SearXNG fallback on

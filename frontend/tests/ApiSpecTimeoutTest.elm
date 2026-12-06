@@ -90,7 +90,7 @@ suite =
                     Expect.notEqual Api.dialogueTimeout Api.standardTimeout
             , test "a chat request gets the dialogue timeout, not 15s" <|
                 \() ->
-                    Api.specTimeout (Api.chatRequest "p1" "where do i start?")
+                    Api.specTimeout (Api.chatRequest "p1" "where do i start?" "my draft so far")
                         |> Expect.equal Api.dialogueTimeout
             , test "a nudge request gets the dialogue timeout, not 15s" <|
                 \() ->

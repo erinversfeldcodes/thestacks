@@ -42,6 +42,11 @@ defmodule Stacks.WritingAssistant.Assistant do
   @model "bge-m3"
   @embedding_version 1
   @default_k 8
+  # The §4c generated-query public arm: at most this many per-subject search
+  # queries, each capped at this many characters so a planned "query" is a
+  # topical phrase, never a sentence lifted from the draft (the §4b leak cap).
+  @max_public_queries 4
+  @max_query_chars 120
   # The dialogue model runs on its OWN serverless model, set here and read by
   # both the generation call and the controller's session stamp so the two never
   # disagree. Deliberately NOT `TogetherClient`'s shared `@model`: that seam also
@@ -233,7 +238,16 @@ defmodule Stacks.WritingAssistant.Assistant do
   defp dialogue_outcome({:error, _reason}), do: "error"
 
   defp generate(user_id, prompt, opts) do
-    results = retrieve(user_id, prompt, opts)
+    # The author's CURRENT DRAFT, when the turn carries one (the chat path threads
+    # it; a bare nudge does not — its prompt already embeds the draft). It grounds
+    # two things the prompt alone cannot: retrieval embeds what they are WRITING,
+    # not the bare question they typed, and the model is shown the draft in its
+    # frame so "which two books am I linking?" is answered by READING the draft.
+    # The embedder and the dialogue model are both our own infra, so the draft
+    # never leaves — §4b holds. The PUBLIC arm is deliberately NOT keyed on the
+    # draft (that would ship it to an external search); it stays keyed on `prompt`.
+    draft = normalize_draft(Keyword.get(opts, :draft))
+    results = retrieve(user_id, draft || prompt, opts)
 
     # Record what the retrieval DID — span count, ids and scores, never the text
     # or the query — and emit the grounded-rate metric. Persisted only when the
@@ -242,9 +256,9 @@ defmodule Stacks.WritingAssistant.Assistant do
     RetrievalLogger.record(Keyword.get(opts, :session_id), results)
 
     spans = Enum.map(results, & &1.chunk_text)
-    grounding = ground(prompt, spans, opts)
+    grounding = ground(user_id, spans, draft, prompt, opts)
 
-    case dialogue_client().complete(frame(grounding.context, prompt),
+    case dialogue_client().complete(frame(grounding.context, draft, prompt),
            model: dialogue_model(),
            user_id: user_id
          ) do
@@ -257,12 +271,14 @@ defmodule Stacks.WritingAssistant.Assistant do
   # it yields spans the turn grounds there and the public arm is never consulted.
   # Only an empty corpus falls through to PUBLIC sources (fetched + extracted),
   # and only an empty public result falls through to an honestly-ungrounded turn.
-  defp ground(_prompt, spans, _opts) when spans != [] do
+  defp ground(_user_id, spans, _draft, _prompt, _opts) when spans != [] do
     %{context: corpus_context(spans), texts: spans, source: :corpus, public_sources: []}
   end
 
-  defp ground(prompt, _spans, opts) do
-    case PublicSources.retrieve(prompt, opts) do
+  defp ground(user_id, _spans, draft, prompt, opts) do
+    queries = plan_public_queries(user_id, draft, prompt)
+
+    case PublicSources.retrieve_multi(queries, opts) do
       [] ->
         %{context: "", texts: [], source: :none, public_sources: []}
 
@@ -274,6 +290,60 @@ defmodule Stacks.WritingAssistant.Assistant do
           public_sources: Enum.map(sources, &Map.take(&1, [:title, :url, :snippet]))
         }
     end
+  end
+
+  # §4c public-arm query planning (the generated-query path, Perplexity-style).
+  # The dialogue model turns the draft + question into a SET of short, per-subject
+  # search queries — "graeber debt themes", "federici caliban and the witch
+  # themes" — which each return a focused, rich result set that combines into a
+  # better answer than one blended query would. Only these generated phrases
+  # reach the search engine; the draft's prose never does (`parse_queries` caps
+  # their length, so a "query" cannot be a draft sentence). Any planning failure —
+  # a transport error, a warming backend, or over budget — degrades to the bare
+  # prompt as a single query, so planning never raises and never blocks the turn.
+  defp plan_public_queries(user_id, draft, prompt) do
+    case dialogue_client().complete(query_plan_frame(draft, prompt),
+           model: dialogue_model(),
+           user_id: user_id
+         ) do
+      {:ok, text} ->
+        case parse_queries(text) do
+          [] -> [prompt]
+          queries -> queries
+        end
+
+      {:error, _reason} ->
+        [prompt]
+    end
+  end
+
+  defp query_plan_frame(draft, prompt) do
+    "Plan web searches to ground a writing coach's answer in public commentary. " <>
+      "Output SHORT search queries, ONE PER LINE, with no numbering or quotes. " <>
+      "Decompose by distinct subject — one query per book, author, or topic — never " <>
+      "one blended query. Each query is a short topical phrase like \"Graeber Debt " <>
+      "themes\", never a sentence copied from the draft. At most #{@max_public_queries} " <>
+      "queries.\n\n" <> draft_block(draft) <> "Question: " <> prompt <> "\n\nQueries:\n"
+  end
+
+  # One query per line; strip bullets/numbering/quotes, drop blanks, and drop
+  # anything long enough to be a draft sentence rather than a topical phrase —
+  # the §4b cap that keeps the author's prose out of the search engine.
+  defp parse_queries(text) do
+    text
+    |> String.split("\n")
+    |> Enum.map(&strip_query_noise/1)
+    |> Enum.reject(&(&1 == "" or String.length(&1) > @max_query_chars))
+    |> Enum.uniq()
+    |> Enum.take(@max_public_queries)
+  end
+
+  defp strip_query_noise(line) do
+    line
+    |> String.trim()
+    |> String.replace(~r/^[-*\d.)\s]+/, "")
+    |> String.replace(~r/^["']+|["']+$/, "")
+    |> String.trim()
   end
 
   # The dialogue seam is config-selected and has NO default: a deploy that sets
@@ -339,8 +409,28 @@ defmodule Stacks.WritingAssistant.Assistant do
       "Refer to a source by its number and name it:\n\n" <> body <> "\n\n"
   end
 
-  defp frame(context, prompt) do
-    OutputGate.never_verbatim_rule() <> "\n\n" <> context <> "Author: " <> prompt
+  defp frame(context, draft, prompt) do
+    OutputGate.never_verbatim_rule() <>
+      "\n\n" <> context <> draft_block(draft) <> "Author: " <> prompt
+  end
+
+  # The author's current draft, shown to the model as the thing to ground help
+  # in. Absent (a bare nudge, or an empty editor) it adds nothing.
+  defp draft_block(nil), do: ""
+
+  defp draft_block(draft) do
+    "The author's CURRENT DRAFT — what they are working on right now. Ground your " <>
+      "help in THIS text (its subject, its named sources, its argument), not in " <>
+      "generic writing advice:\n\n" <> draft <> "\n\n"
+  end
+
+  # Nil, and whitespace-only, both mean "no draft to ground on" — fall back to the
+  # prompt for retrieval and omit the draft block. "" is truthy in Elixir, so this
+  # cannot be left to `draft || prompt`.
+  defp normalize_draft(nil), do: nil
+
+  defp normalize_draft(draft) when is_binary(draft) do
+    if String.trim(draft) == "", do: nil, else: draft
   end
 
   # The copyright + faithfulness guards are the SAME checks the corpus path runs,
