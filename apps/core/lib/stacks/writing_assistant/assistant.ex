@@ -410,8 +410,19 @@ defmodule Stacks.WritingAssistant.Assistant do
   end
 
   defp frame(context, draft, prompt) do
+    # ⚠️ The closing instruction + "Your reply:" terminator exist to stop the 8B
+    # continuing the exchange. Framed as a bare "Author: <prompt>" transcript it
+    # would hallucinate the NEXT turns too — emitting a fake "Help:"/"Author:"
+    # back-and-forth after its real answer. A stop sequence in the serve layer
+    # would be the belt-and-braces complement; this is the braces.
     OutputGate.never_verbatim_rule() <>
-      "\n\n" <> context <> draft_block(draft) <> "Author: " <> prompt
+      "\n\n" <>
+      context <>
+      draft_block(draft) <>
+      "The author has asked you, their writing coach, the message below. Reply " <>
+      "to them once, directly, and then stop — do not continue the conversation, " <>
+      "invent further turns, or label speakers.\n\n" <>
+      "Author: " <> prompt <> "\n\nYour reply:"
   end
 
   # The author's current draft, shown to the model as the thing to ground help
