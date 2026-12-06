@@ -19,20 +19,21 @@ defmodule Stacks.AI.TogetherClient do
   @model "meta-llama/Llama-3.3-70B-Instruct-Turbo"
 
   @doc """
-      The model this client sends.
+      The model name these callers record and send — config-driven
+      (`:together_model`), so when inference moves to the Modal-served open model
+      (`Stacks.AI.ModalLLMClient`, Qwen2.5-32B) a deployment sets this to match,
+      and `op.llm_call_log.model` names what actually ran. See `docs/ai-inference.md`.
 
-      ⛔ EXISTS BECAUSE THE CALL LOG RECORDED A DIFFERENT ONE. The worker logged
-      `Application.get_env(:core, :together_model, "meta-llama/…")` while this
-      client sent the module attribute — **two sources of truth that agreed only
-      because the default string matched.** Setting that config key would have
-      made `op.llm_call_log.model` attribute scores to a model the client never
-      called, in the column an eval corpus is meant to group by.
-
-      ⚖️ The same defect as the vision eval's identity one directory over, and
-      the same fix: ask the thing that did the work what it did.
+      ⛔ THE SINGLE-SOURCE PROPERTY IS THE POINT OF THIS FUNCTION. A past bug had
+      the worker LOG `:together_model` while the request body hard-coded the
+      module attribute — two sources that agreed only because the defaults
+      matched, so scores were attributed to a model never called. The fix is NOT
+      to hard-code: the request body ALSO defaults to `model/0` (see
+      `completion_body/4`), so the sent model, the logged model, and this function
+      are one value whatever config holds.
   """
   @spec model() :: String.t()
-  def model, do: @model
+  def model, do: Application.get_env(:core, :together_model, @model)
 
   @behaviour Stacks.AI.TogetherClientBehaviour
 
@@ -218,7 +219,9 @@ defmodule Stacks.AI.TogetherClient do
   # truncation live in the shared success path unnoticed.
   def completion_body(prompt, max_tokens, temperature, opts \\ []) do
     %{
-      model: Keyword.get(opts, :model, @model),
+      # Defaults to `model/0`, NOT the raw @model, so a call with no explicit
+      # `:model` sends exactly what the log and scorers attribute it to.
+      model: Keyword.get(opts, :model, model()),
       messages: [%{role: "user", content: prompt}],
       max_tokens: max_tokens,
       temperature: temperature

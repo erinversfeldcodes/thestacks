@@ -92,6 +92,7 @@ config :core, :title_search_cache_enabled, false
 config :core, :cpu_first_identification, false
 config :core, :persistent_cache_enabled, false
 config :core, :vision_hmac_secret, "test-hmac-secret"
+config :core, :llm_service_url, "http://llm.test"
 config :core, :scraper_client, Stacks.Enrichment.MockScraperClient
 config :core, :scraper_hmac_secret, "test-scraper-hmac-secret"
 config :core, :brave_client, Stacks.Discovery.MockBraveClient
