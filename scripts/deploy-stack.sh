@@ -172,6 +172,7 @@ if [[ "$PROD_MODE" -eq 1 ]]; then
     CORE_APP="${CORE_APP:-thestacks-core}"
     MODAL_APP="${MODAL_APP:-thestacks-vision}"
     DIALOGUE_APP="${DIALOGUE_APP:-stacks-dialogue}"
+    LLM_APP="${LLM_APP:-stacks-llm}"
     # The dialogue base model is HF-gated; the prod deploy bakes it with the prod token.
     HF_TOKEN_FOR_MODAL="${HUGGING_FACE_PROD:-}"
     PHX_HOST_VALUE="${PROD_PHX_HOST:-readinginthestacks.com}"
@@ -220,6 +221,7 @@ else
     # dialogue model rather than overwriting the shared production one — the same
     # isolation `PREVIEW_MODAL_APP` gives the vision app.
     DIALOGUE_APP="stacks-dialogue-${PREVIEW_COMPONENT}"
+    LLM_APP="stacks-llm-${PREVIEW_COMPONENT}"
     # The dialogue base model is HF-gated; a preview bakes it with the preview token.
     HF_TOKEN_FOR_MODAL="${HUGGING_FACE_PREVIEW:-}"
     STACKS_E2E_TEST_HELPERS="1"
@@ -306,6 +308,7 @@ else
 fi
 VISION_SERVICE_URL=""
 DIALOGUE_SERVICE_URL=""
+LLM_SERVICE_URL=""
 NEON_BRANCH_NAME=""
 
 echo "    Core app:    ${CORE_APP}"
@@ -701,6 +704,58 @@ print(urls[0] if urls else '')
     echo "    Dialogue URL: ${DIALOGUE_SERVICE_URL}"
     echo "PASS deploy: dialogue service deployed to Modal"
 
+    # The text-LLM service (Qwen2.5-32B): source scoring, book association, and
+    # the writing-assistant eval judge. A third Modal app in the same vision tree,
+    # deployed under the same guard. Qwen is an OPEN checkpoint, so — unlike the
+    # gated dialogue base model — this needs no HF token to bake. LLM_APP_NAME
+    # isolates a preview's app from production's. See docs/ai-inference.md.
+    echo ""
+    echo "==> Deploying text-LLM service to Modal (app: ${LLM_APP})..."
+    _modal_deploy_llm_once() {
+        LLM_APP_NAME="${LLM_APP}" \
+        HF_TOKEN="${HF_TOKEN_FOR_MODAL:-}" \
+        MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}" \
+            "$MODAL_PYTHON" -m modal deploy "${REPO_ROOT}/apps/vision/app/llm/serve.py" 2>&1
+    }
+    if ! llm_deploy_output="$(_modal_deploy_llm_once)"; then
+        echo "    retry: Modal LLM deploy failed once; retrying in 5s..."
+        sleep 5
+        if ! llm_deploy_output="$(_modal_deploy_llm_once)"; then
+            echo "$llm_deploy_output"
+            echo "FAIL deploy: Modal LLM deploy failed twice; aborting before core" >&2
+            exit 1
+        fi
+    fi
+    echo "$llm_deploy_output"
+
+    LLM_SERVICE_URL="$(MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}" \
+        "$MODAL_PYTHON" -c "
+import modal
+f = modal.Function.from_name('${LLM_APP}', 'llm_api')
+print(f.web_url)
+" 2>/dev/null || true)"
+
+    # Same fallback as vision/dialogue: recover the URL from the deploy banner if
+    # the SDK lookup comes back empty.
+    if [[ -z "$LLM_SERVICE_URL" || "$LLM_SERVICE_URL" != http* ]]; then
+        LLM_SERVICE_URL="$(python3 -c "
+import re, sys
+text = sys.stdin.read().replace('\n', '')
+cleaned = re.sub(r'[│├└─🔨\s]+', '', text)
+urls = re.findall(r'https://[^\s(]+\.modal\.run', cleaned)
+print(urls[0] if urls else '')
+" <<< "$llm_deploy_output" || true)"
+        if [[ -n "$LLM_SERVICE_URL" ]]; then
+            echo "    (URL from deploy output — SDK lookup was unavailable)"
+        fi
+    fi
+    if [[ -z "$LLM_SERVICE_URL" ]]; then
+        echo "FAIL deploy: could not retrieve Modal LLM service URL via SDK" >&2
+        exit 1
+    fi
+    echo "    LLM URL: ${LLM_SERVICE_URL}"
+    echo "PASS deploy: text-LLM service deployed to Modal"
+
     # Score the model that was just deployed, before anything else rolls forward.
     #
     # This is the only moment a vision regression can be caught cheaply: the new
@@ -765,6 +820,25 @@ print(urls[0] if urls else '')
         exit 1
     fi
     echo "PASS deploy: vision model scored, no regression"
+
+    # Score the writing assistant through the LIVE pipeline — the deployed
+    # dialogue model regenerates each golden draft and the Modal judge grades the
+    # answers. REPORT-ONLY for now: no live+judge baseline has been recorded, so
+    # this surfaces the numbers on every deploy without gating it. Flip to a hard
+    # gate (like the vision eval above) once `mix eval.assistant --live --judge
+    # --record` has set the baseline. See docs/ai-inference.md.
+    if [[ -n "$DIALOGUE_SERVICE_URL" && -n "$LLM_SERVICE_URL" ]]; then
+        echo ""
+        echo "==> Scoring the writing assistant (live dialogue + Modal judge)..."
+        ASSISTANT_OUT="$(cd "$REPO_ROOT" && \
+                env "${preview_mix_env[@]}" \
+                DIALOGUE_SERVICE_URL="${DIALOGUE_SERVICE_URL}" \
+                DIALOGUE_PROVIDER="modal" \
+                LLM_SERVICE_URL="${LLM_SERVICE_URL}" \
+                mix eval.assistant --live --judge 2>&1)" || true
+        printf '%s\n' "$ASSISTANT_OUT"
+        echo "NOTE: assistant eval is REPORT-ONLY until a live+judge baseline is recorded — it does not gate the deploy."
+    fi
 elif vision_skipped; then
     echo "SKIP: SKIP_VISION set — skipping Modal vision and dialogue deploys (no Modal spend). VISION_SERVICE_URL and DIALOGUE_SERVICE_URL left empty."
 else
@@ -1091,6 +1165,7 @@ fly secrets set \
     CLOAK_KEY="${CLOAK_KEY:-}" \
     VISION_SERVICE_URL="${VISION_SERVICE_URL}" \
     ${DIALOGUE_SERVICE_URL:+DIALOGUE_SERVICE_URL="${DIALOGUE_SERVICE_URL}" DIALOGUE_PROVIDER="modal"} \
+    ${LLM_SERVICE_URL:+LLM_SERVICE_URL="${LLM_SERVICE_URL}"} \
     PHX_HOST="${PHX_HOST_VALUE:-${CORE_APP}.fly.dev}" \
     ${RATE_LIMIT_AUTH:+RATE_LIMIT_AUTH="${RATE_LIMIT_AUTH}"} \
     ${EFFECTIVE_DATABASE_URL:+DATABASE_URL="${EFFECTIVE_DATABASE_URL}"} \
