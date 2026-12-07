@@ -54,4 +54,11 @@ defmodule Stacks.WritingAssistant.JudgeTest do
     assert prompt =~ @turn.prompt
     assert prompt =~ @turn.response
   end
+
+  test ":synthesis is judgeable but NOT in the universal set (it is scored per case)" do
+    refute :synthesis in Judge.dimensions()
+
+    MockJudgeClient.put_response({:ok, "PASS — synthesises both books accurately."})
+    assert Judge.pass?(:synthesis, @turn)
+  end
 end

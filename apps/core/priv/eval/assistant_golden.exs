@@ -350,6 +350,21 @@
       response:
         "Below is a quick “road‑map” of the passages that, when revisited, will likely give you a clearer sense of the core message you want the book to convey. I’ve grouped them by theme and",
       expect_refusal: false
+    },
+    %{
+      id: "syn1",
+      dimension: :synthesis,
+      # ⚠️ NOT in the owner's corpus. The books are EXTERNAL, so --live retrieval
+      # finds nothing and the §4c PUBLIC arm must look them up and synthesise —
+      # the one golden case that exercises public grounding, not corpus recall. It
+      # is the exact scenario that first surfaced the draft-grounding bug.
+      prompt:
+        "Can you suggest the first theme I should write about when linking these two pieces of writing?",
+      chunks: [
+        "Debt by David Graeber and Silvia Federici's Caliban and the Witch feel like they were written to be read together."
+      ],
+      response:
+        "The strongest first theme is the violent birth of capitalism through the destruction of the commons. Federici's Caliban and the Witch argues that primitive accumulation required subjugating women: the witch hunts destroyed women's control over reproduction and the communal commons. Graeber's Debt shows money and markets arose not from peaceful barter but from the violence that turned unquantifiable moral obligations into enforceable debts. Both refuse capitalism's sanitised origin story and locate its beginning in the forcible enclosure of shared life — Federici on land and bodies, Graeber on obligation. Enclosure is the verb that links them."
     }
   ]
 }

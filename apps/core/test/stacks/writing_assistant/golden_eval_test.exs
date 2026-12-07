@@ -145,4 +145,27 @@ defmodule Stacks.WritingAssistant.GoldenEvalTest do
       assert GoldenEval.score([turn])[:faithfulness] == %{total: 1, passed: 0}
     end
   end
+
+  describe "the per-case :synthesis judge dimension" do
+    test "judge: true scores :synthesis ONLY on turns tagged for it" do
+      MockJudgeClient.clear()
+      MockJudgeClient.put_response({:ok, "PASS"})
+
+      # good_turns() are faithfulness/verbatim/refusal — none tagged :synthesis.
+      assert GoldenEval.score(good_turns(), judge: true)[:synthesis] == %{total: 0, passed: 0}
+
+      syn = %{
+        id: "s1",
+        dimension: :synthesis,
+        prompt: "link these two external books",
+        chunks: ["Debt by Graeber and Caliban and the Witch by Federici."],
+        response: "A synthesis of both arguments about enclosure."
+      }
+
+      results = GoldenEval.score(good_turns() ++ [syn], judge: true)
+      assert results[:synthesis] == %{total: 1, passed: 1}
+      # the universal dims still score EVERY turn, including the synthesis one
+      assert results[:relevance].total == length(good_turns()) + 1
+    end
+  end
 end

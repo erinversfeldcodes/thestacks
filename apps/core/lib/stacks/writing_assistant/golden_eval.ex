@@ -75,7 +75,19 @@ defmodule Stacks.WritingAssistant.GoldenEval do
           {dimension, %{total: length(turns), passed: passed}}
         end)
 
-      Map.merge(mechanical, judged)
+      # :synthesis is judge-scored but PER CASE — only the turns tagged for it (a
+      # public-lookup case that must look information up and combine it), since
+      # synthesis is meaningless for a correct refusal or a corpus recap.
+      synthesis_turns = Enum.filter(turns, &(&1.dimension == :synthesis))
+
+      synthesis = %{
+        synthesis: %{
+          total: length(synthesis_turns),
+          passed: Enum.count(synthesis_turns, &Judge.pass?(:synthesis, &1))
+        }
+      }
+
+      mechanical |> Map.merge(judged) |> Map.merge(synthesis)
     else
       mechanical
     end
