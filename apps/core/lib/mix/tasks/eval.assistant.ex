@@ -32,6 +32,14 @@ defmodule Mix.Tasks.Eval.Assistant do
 
   @impl Mix.Task
   def run(argv) do
+    # Start the app FIRST (as `eval.vision` does): this loads config/runtime.exs —
+    # which routes `:assistant_judge_client` to the Modal judge when LLM_SERVICE_URL
+    # is set — and starts the Repo the budget check reads. Without it, --live runs
+    # against the compile-time Together default with no Repo, which is the exact
+    # pair of failures the first deploy showed.
+    Mix.Task.run("app.start")
+    configure_modal_from_env()
+
     {opts, _, _} =
       OptionParser.parse(argv, strict: [record: :boolean, judge: :boolean, live: :boolean])
 
@@ -58,6 +66,29 @@ defmodule Mix.Tasks.Eval.Assistant do
     report(results, model)
 
     if opts[:record], do: record(results, model, golden.placeholder), else: gate(results, model)
+  end
+
+  # The dialogue + LLM routing in config/runtime.exs is gated on PHX_SERVER (the
+  # running release), which a mix task does NOT set — so a --live/--judge run
+  # would otherwise fall back to the dead Together default for both the dialogue
+  # regeneration and the judge. Apply the same routing here, from the env vars the
+  # deploy passes. A local/CI run sets none of these, so it keeps the test mocks.
+  defp configure_modal_from_env do
+    if url = System.get_env("DIALOGUE_SERVICE_URL") do
+      Application.put_env(:core, :dialogue_service_url, url)
+      Application.put_env(:core, :dialogue_client, Stacks.AI.ModalDialogueClient)
+    end
+
+    if url = System.get_env("LLM_SERVICE_URL") do
+      Application.put_env(:core, :llm_service_url, url)
+      Application.put_env(:core, :assistant_judge_client, Stacks.AI.ModalLLMClient)
+
+      Application.put_env(
+        :core,
+        :together_model,
+        System.get_env("LLM_MODEL", "Qwen/Qwen2.5-32B-Instruct")
+      )
+    end
   end
 
   defp load_golden do
