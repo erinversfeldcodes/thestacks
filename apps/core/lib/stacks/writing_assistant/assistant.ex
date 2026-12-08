@@ -80,6 +80,12 @@ defmodule Stacks.WritingAssistant.Assistant do
   @dialogue_model "meta-llama/Llama-3.1-8B-Instruct"
   @abstain "I can point you at the passages that bear on this, but I won't reproduce your prose back to you — tell me what you're trying to work out and I'll help you think it through."
 
+  # The §4c public-grounding equivalent: the sources are public commentary, not
+  # the author's own writing, so the abstain must not claim to be protecting
+  # "your prose". Reached only on a substantial (hard-threshold) verbatim lift of
+  # a public source now that the gray band no longer fires on faithful summaries.
+  @abstain_public "I can point you to the public sources on this, but I won't quote them back at length — tell me what you're trying to work out and I'll help you think it through."
+
   # A proactive nudge is NOT a user message — the author has asked nothing. The
   # server frames a Socratic prompt from the draft and runs it through the SAME
   # gated respond/3 path (no ungated generation). The framing deliberately avoids
@@ -310,7 +316,7 @@ defmodule Stacks.WritingAssistant.Assistant do
            user_id: user_id
          ) do
       {:ok, response} ->
-        case OutputGate.verbatim(response, grounding.texts) do
+        case OutputGate.verbatim(response, grounding.texts, source: grounding.source) do
           {:block, :verbatim, _run} when attempts_left > 0 ->
             complete_gated(
               paraphrase_retry(user_content),
@@ -522,13 +528,16 @@ defmodule Stacks.WritingAssistant.Assistant do
   defp gate_result({:block, :verbatim, _run}, _response, spans, grounding) do
     {:ok,
      %{
-       response: @abstain,
+       response: abstain_message(grounding.source),
        spans: spans,
        refused: :verbatim,
        grounded_source: grounding.source,
        public_sources: grounding.public_sources
      }}
   end
+
+  defp abstain_message(:public), do: @abstain_public
+  defp abstain_message(_), do: @abstain
 
   defp gate_result(:ok, response, spans, grounding) do
     {:ok,

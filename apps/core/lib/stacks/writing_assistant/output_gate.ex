@@ -26,7 +26,12 @@ defmodule Stacks.WritingAssistant.OutputGate do
       entropy/IDF distinctiveness half (which would let more innocuous overlap
       through without weakening the block on distinctive prose) and the
       original-case title detection are deferred — so the gray band errs toward
-      BLOCKING, which is the safe direction for the author's prose. The
+      BLOCKING, which is the safe direction for the author's prose. That gray band
+      applies ONLY to the author's own corpus; for PUBLIC sources (`source:
+      :public`) the assistant is SUMMARISING public commentary, where a faithful
+      summary unavoidably shares brief runs with its source, so only the hard
+      threshold guards those — otherwise legitimate summaries dead-ended at an
+      abstain. The
       detect->rewrite->abstain loop's rewrite arm belongs with the chat path that
       has a model to rewrite with; here the decision is detect-and-block, which
       the caller turns into an abstain.
@@ -75,6 +80,7 @@ defmodule Stacks.WritingAssistant.OutputGate do
     if Keyword.get(opts, :owner_reading_own, false) do
       :ok
     else
+      gray_floor = gray_floor_for(Keyword.get(opts, :source))
       response_tokens = tokenize(response)
 
       {run, span} =
@@ -84,11 +90,22 @@ defmodule Stacks.WritingAssistant.OutputGate do
 
       cond do
         run >= @hard_verbatim_tokens -> {:block, :verbatim, run}
-        run >= @gray_floor_tokens and not bibliographic?(span) -> {:block, :verbatim, run}
+        run >= gray_floor and not bibliographic?(span) -> {:block, :verbatim, run}
         true -> :ok
       end
     end
   end
+
+  # The 8-token gray band protects the AUTHOR'S OWN prose: any short lift of their
+  # writing is a recitation, so the corpus path errs toward blocking. PUBLIC
+  # commentary is a different job — the assistant SUMMARISES it for the author,
+  # and a faithful summary of a short snippet unavoidably shares brief runs with
+  # it. Applying the 8-token floor to public sources strangled legitimate
+  # summaries into a dead-end abstain, so the public path keeps only the hard
+  # copyright threshold: a substantial verbatim chunk is still blocked, a summary
+  # that shares a clause is not.
+  defp gray_floor_for(:public), do: @hard_verbatim_tokens
+  defp gray_floor_for(_), do: @gray_floor_tokens
 
   @doc """
       Check that every sentence of the response is grounded in some retrieved

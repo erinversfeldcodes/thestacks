@@ -34,6 +34,25 @@ defmodule Stacks.WritingAssistant.OutputGateTest do
       assert run in 8..49
     end
 
+    test "public sources relax the gray band — a faithful summary sharing a short run is allowed" do
+      span = "zeta eta theta iota kappa lambda mu nu xi omicron"
+      chunk = "before " <> span <> " after"
+      response = "prefix " <> span <> " suffix"
+
+      # The overlap that blocks by default (protecting the author's OWN prose)…
+      assert {:block, :verbatim, _} = OutputGate.verbatim(response, [chunk])
+      # …is allowed for a PUBLIC source, where summarising unavoidably shares runs.
+      assert :ok = OutputGate.verbatim(response, [chunk], source: :public)
+    end
+
+    test "public sources still block a substantial (hard-threshold) verbatim lift" do
+      passage = run_of(60)
+      response = "as the review puts it, " <> passage
+
+      assert {:block, :verbatim, run} = OutputGate.verbatim(response, [passage], source: :public)
+      assert run >= 50
+    end
+
     test "allows a bibliographic reference in the gray band" do
       biblio = "isbn 9780141439518 by penguin classics in a later edition"
       chunk = "published " <> biblio <> " worldwide"

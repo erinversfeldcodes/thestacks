@@ -307,6 +307,32 @@ defmodule Stacks.WritingAssistant.AssistantTest do
       assert result.refused == :verbatim
       assert result.grounded_source == :public
     end
+
+    test "a faithful public summary sharing only a gray-band run is returned, not refused" do
+      user = insert(:user)
+
+      MockBraveClient.put_response(
+        {:ok, [%{title: "LRB", url: "https://93.184.216.34/debt", description: "d"}]}
+      )
+
+      MockFetcher.put("https://93.184.216.34/debt", {:ok, @review_html})
+
+      # Shares a ~13-token run with the passage ("a landmark study of debt stretching
+      # across five thousand years of human history") — gray band, well under the hard
+      # threshold. For a PUBLIC source that is a faithful summary, not a lift, so the
+      # source-aware gate must let it through rather than dead-end at an abstain.
+      summary =
+        "The reviewer calls it a landmark study of debt stretching across five thousand " <>
+          "years of human history, and argues that credit came long before coins."
+
+      MockDialogueClient.put_response({:ok, summary})
+
+      {:ok, result} = Assistant.respond(user.id, "Tell me about this book on debt.")
+
+      assert result.grounded_source == :public
+      refute result[:refused] == :verbatim
+      assert result.response =~ "landmark study of debt"
+    end
   end
 
   describe "draft grounding + the generated-query public arm" do
