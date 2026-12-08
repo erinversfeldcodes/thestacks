@@ -354,6 +354,34 @@ if config_env() == :prod do
 
     config :core, :vision_service_url, vision_service_url
 
+    # The writing-assistant DIALOGUE seam, chosen at runtime. THIS root
+    # runtime.exs is the one the umbrella release evaluates (the app-level
+    # apps/core/config/runtime.exs is not), so the switch must live here beside
+    # the vision config. The compile-time default (config.exs) is Together, which
+    # leaves its other callers untouched; a deploy that serves the dialogue from
+    # the Modal-hosted local model sets DIALOGUE_PROVIDER=modal + DIALOGUE_SERVICE_URL.
+    if dialogue_url = System.get_env("DIALOGUE_SERVICE_URL") do
+      config :core, :dialogue_service_url, dialogue_url
+    end
+
+    if System.get_env("DIALOGUE_PROVIDER") == "modal" do
+      config :core, :dialogue_client, Stacks.AI.ModalDialogueClient
+    end
+
+    # Text-LLM inference — source scoring, book association, and the writing-
+    # assistant eval judge — routes to the Modal-served open model (Qwen2.5-32B)
+    # when LLM_SERVICE_URL is set; the Together account has no serverless access.
+    # Both the inference client AND the judge client switch, and `:together_model`
+    # is set to the model the Modal app actually serves so `op.llm_call_log.model`
+    # names what ran. Falls back to the compile-time Together default otherwise.
+    # See docs/ai-inference.md.
+    if llm_url = System.get_env("LLM_SERVICE_URL") do
+      config :core, :llm_service_url, llm_url
+      config :core, :together_client, Stacks.AI.ModalLLMClient
+      config :core, :assistant_judge_client, Stacks.AI.ModalLLMClient
+      config :core, :together_model, System.get_env("LLM_MODEL", "Qwen/Qwen2.5-32B-Instruct")
+    end
+
     secret_key_base =
       System.get_env("SECRET_KEY_BASE") ||
         raise """

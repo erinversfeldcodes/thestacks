@@ -1,18 +1,21 @@
 """The route contract of POST /respond — the dialogue model's HTTP front door.
 
-Every test MOCKS the GPU dispatch (`_complete`): the Llama-3.1-8B class is a
-scale-to-zero GPU container that never wakes in CI. What they pin is the
-contract the Phoenix core is built against — the HMAC gate (reused from the
-vision sidecar, so the token scheme is identical), the `{"text": ...}` success
-shape, that the request's `prompt`/`max_tokens`/`user_id` reach the model, and
-that a dispatch failure comes back as a non-200 carrying `{"error": ...}` rather
-than a raised 500.
+Every test MOCKS the GPU dispatch (`_complete`, an async seam): the Llama-3.1-8B
+class is a scale-to-zero GPU container that never wakes in CI, and the mock is an
+`AsyncMock` because the handler `await`s the dispatch on the event loop (the
+`.remote.aio` pattern the vision client proved). What they pin is the contract
+the Phoenix core is built against — the HMAC gate (reused from the vision
+sidecar, so the token scheme is identical), the `{"text": ...}` success shape,
+that the request's `prompt`/`max_tokens`/`user_id` reach the model, and that a
+dispatch failure comes back as a non-200 carrying `{"error": ...}` rather than a
+raised 500.
 """
 
+import asyncio
 import hashlib
 import hmac
 import time
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -30,14 +33,9 @@ def _make_header(path: str = _PATH) -> dict[str, str]:
     return {"X-Internal-Token": f"{ts}.{token_hex}"}
 
 
-def _fake_complete(prompt: str, max_tokens: int, user_id: str | None) -> str:
-    """Deterministic stand-in for the GPU dispatch."""
-    return _REPLY
-
-
 def test_respond_returns_text_shape_for_a_valid_signed_request() -> None:
     with (
-        patch("app.dialogue.web._complete", side_effect=_fake_complete) as model,
+        patch("app.dialogue.web._complete", new_callable=AsyncMock, return_value=_REPLY) as model,
         TestClient(app) as client,
     ):
         resp = client.post(
@@ -48,15 +46,16 @@ def test_respond_returns_text_shape_for_a_valid_signed_request() -> None:
 
     assert resp.status_code == 200
     assert resp.json() == {"text": _REPLY}
-    # The parsed body reached the model in the GPU method's positional order.
-    model.assert_called_once_with("What should I read next?", 64, "u-1")
+    # The parsed body reached the model — and was actually awaited — in the
+    # positional order the handler passes to the dispatch seam.
+    model.assert_awaited_once_with("What should I read next?", 64, "u-1")
 
 
 def test_respond_applies_defaults_for_omitted_fields() -> None:
     """`max_tokens` defaults to 256 and `user_id` to null when the caller omits
     them, so the base model answers at the full default window."""
     with (
-        patch("app.dialogue.web._complete", side_effect=_fake_complete) as model,
+        patch("app.dialogue.web._complete", new_callable=AsyncMock, return_value=_REPLY) as model,
         TestClient(app) as client,
     ):
         resp = client.post(
@@ -66,7 +65,7 @@ def test_respond_applies_defaults_for_omitted_fields() -> None:
         )
 
     assert resp.status_code == 200
-    model.assert_called_once_with("hello", 256, None)
+    model.assert_awaited_once_with("hello", 256, None)
 
 
 def test_respond_without_token_returns_401_and_never_dispatches() -> None:
@@ -77,6 +76,7 @@ def test_respond_without_token_returns_401_and_never_dispatches() -> None:
     with (
         patch(
             "app.dialogue.web._complete",
+            new_callable=AsyncMock,
             side_effect=AssertionError("auth must gate /respond before the model"),
         ) as model,
         TestClient(app) as client,
@@ -84,12 +84,12 @@ def test_respond_without_token_returns_401_and_never_dispatches() -> None:
         resp = client.post(_PATH, json={"prompt": "hello"})
 
     assert resp.status_code == 401
-    model.assert_not_called()
+    model.assert_not_awaited()
 
 
 def test_respond_with_unparseable_token_returns_401() -> None:
     with (
-        patch("app.dialogue.web._complete", side_effect=_fake_complete),
+        patch("app.dialogue.web._complete", new_callable=AsyncMock, return_value=_REPLY),
         TestClient(app) as client,
     ):
         resp = client.post(
@@ -105,7 +105,7 @@ def test_respond_with_token_signed_for_another_path_returns_401() -> None:
     """A valid signature for a different path is not replayable here — the path
     is part of the signed HMAC message."""
     with (
-        patch("app.dialogue.web._complete", side_effect=_fake_complete),
+        patch("app.dialogue.web._complete", new_callable=AsyncMock, return_value=_REPLY),
         TestClient(app) as client,
     ):
         resp = client.post(
@@ -124,6 +124,7 @@ def test_respond_maps_a_dispatch_failure_to_non_200_with_error() -> None:
     with (
         patch(
             "app.dialogue.web._complete",
+            new_callable=AsyncMock,
             side_effect=RuntimeError("gpu container unavailable"),
         ),
         TestClient(app) as client,
@@ -139,3 +140,75 @@ def test_respond_maps_a_dispatch_failure_to_non_200_with_error() -> None:
     assert "error" in body
     assert "text" not in body
     assert "gpu container unavailable" in body["error"]
+
+
+def test_health_is_unauthenticated_and_dispatches_no_model() -> None:
+    """The core's :dialogue_fuse probe polls /health, so it must answer 200
+    WITHOUT a token and WITHOUT waking the GPU (no _complete dispatch)."""
+    with (
+        patch(
+            "app.dialogue.web._complete",
+            new_callable=AsyncMock,
+            side_effect=AssertionError("/health must never dispatch to the model"),
+        ),
+        TestClient(app) as client,
+    ):
+        resp = client.get("/health")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert body["service"] == "dialogue"
+
+
+def test_warmup_dispatches_the_wake_and_returns_202() -> None:
+    """The editor's warm-up spawns the GPU wake and returns immediately (202),
+    HMAC-gated like /respond — it never blocks on the model load."""
+    with (
+        patch("app.dialogue.web._warmup", new_callable=AsyncMock) as wake,
+        TestClient(app) as client,
+    ):
+        resp = client.post("/warmup", headers=_make_header("/warmup"))
+
+    assert resp.status_code == 202
+    assert resp.json()["status"] == "warming"
+    wake.assert_awaited_once()
+
+
+def test_warmup_requires_hmac_and_does_not_dispatch_unsigned() -> None:
+    with (
+        patch(
+            "app.dialogue.web._warmup",
+            new_callable=AsyncMock,
+            side_effect=AssertionError("auth must gate /warmup before the dispatch"),
+        ),
+        TestClient(app) as client,
+    ):
+        resp = client.post("/warmup")
+
+    assert resp.status_code == 401
+
+
+def test_respond_returns_warming_when_the_gpu_is_cold() -> None:
+    """A dispatch slower than the warm-turn budget is read as a cold start: the
+    route returns a distinct 503 'warming' with a retry estimate (not a 502
+    failure) and re-triggers the wake so the container keeps loading."""
+
+    async def _slow(*_args: object, **_kwargs: object) -> str:
+        await asyncio.sleep(0.2)
+        return "a late answer"
+
+    with (
+        patch("app.dialogue.web._complete", new=_slow),
+        patch("app.dialogue.web._warmup", new_callable=AsyncMock) as wake,
+        patch("app.dialogue.web._WARMING_THRESHOLD_S", 0.01),
+        TestClient(app) as client,
+    ):
+        resp = client.post(_PATH, json={"prompt": "hi"}, headers=_make_header())
+
+    assert resp.status_code == 503
+    body = resp.json()
+    assert body["error"] == "warming"
+    assert body["retry_after_seconds"] > 0
+    # The wake was re-fired so the GPU keeps warming despite our cancelled call.
+    wake.assert_awaited()

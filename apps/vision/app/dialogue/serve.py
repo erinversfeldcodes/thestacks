@@ -27,6 +27,13 @@ if TYPE_CHECKING:
 
 BASE_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 ADAPTER_ROOT = "/adapters"
+
+# GPU trial toggle (deploy-time). A10G runs the 8B in bf16 (the default). A T4 is
+# ~3x cheaper but Turing: no bf16, and 16 GB can't hold an fp16 8B plus its KV
+# cache — so a T4 deploy loads the 8B in 4-bit (nf4, fp16 compute), ~5-6 GB. This
+# is the cheap-GPU evidence run; set DIALOGUE_GPU=T4 to take it, nothing else.
+_GPU = os.environ.get("DIALOGUE_GPU", "A10G")
+_4BIT = _GPU == "T4" or os.environ.get("DIALOGUE_4BIT", "0") == "1"
 SHIPPED_MARKER = "SHIPPED"
 
 # The app name is read from the environment so a preview deploy gets its OWN
@@ -62,6 +69,8 @@ image = (
         "transformers==4.46.3",
         "peft==0.13.2",
         "accelerate==1.1.1",
+        # Only used on a T4 (4-bit) deploy; harmless weight on the A10G image.
+        "bitsandbytes==0.44.1",
     )
     .run_function(_download_model, secrets=[_hf_secret])
 )
@@ -84,16 +93,19 @@ if _SNAPSHOT:
 
 @app.cls(
     image=image,
-    gpu="A10G",
+    gpu=_GPU,
     volumes={ADAPTER_ROOT: adapters},
     # The gated checkpoint is baked into the image, so a start needs no token for
     # the weights; the secret is kept here so the tokenizer/config paths can still
     # authenticate if a fetch is ever needed.
     secrets=[_hf_secret],
-    # Per-session demand wake, no keep-warm: min_containers is left at its default
-    # of 0 (nothing runs between sessions), and the container bills only this idle
-    # tail after the last request before scaling to zero. No scheduled ping.
-    scaledown_window=60,
+    # Per-session demand wake, no keep-warm: min_containers stays 0 (nothing runs
+    # between sessions). The blog editor fires a warm-up (`ready/0`) the moment an
+    # author opens it, so the model is loading while they write; this idle tail
+    # then keeps it warm across a normal writing session rather than scaling to
+    # zero 60s later and making their first question pay a cold start. The tail
+    # bills A10G while idle, so it is a few minutes, not a scheduled always-on.
+    scaledown_window=300,
     **_cls_kwargs,
 )
 class DialogueModel:
@@ -107,9 +119,32 @@ class DialogueModel:
         self.tokenizer = AutoTokenizer.from_pretrained(BASE_MODEL)
         if self.tokenizer.pad_token is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
-        self.model = AutoModelForCausalLM.from_pretrained(
-            BASE_MODEL, torch_dtype=torch.bfloat16, device_map="auto"
-        )
+        if _4BIT:
+            # T4 trial: 4-bit nf4 with fp16 compute (Turing has no bf16). device_map
+            # "auto" places the single quantized copy on the one GPU.
+            from transformers import BitsAndBytesConfig
+
+            quant = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=torch.float16,
+            )
+            self.model = AutoModelForCausalLM.from_pretrained(
+                BASE_MODEL, quantization_config=quant, device_map="auto"
+            )
+        else:
+            self.model = AutoModelForCausalLM.from_pretrained(
+                BASE_MODEL, torch_dtype=torch.bfloat16, device_map="auto"
+            )
+
+    @modal.method()
+    def ready(self) -> bool:
+        """A no-inference warm-up. Being a method on the class, invoking it wakes a
+        container and runs `@enter load/0` (the weight load) if one is not already
+        warm, then returns immediately. The blog editor's warm-up spawns this so
+        the GPU is hot by the time the author asks — without generating anything
+        (no tokens, no cost beyond the wake the author's turn would pay anyway)."""
+        return True
 
     @modal.method()
     def complete(self, prompt: str, user_id: str | None = None, max_new_tokens: int = 256) -> str:
@@ -135,14 +170,15 @@ class DialogueModel:
 
 
 # apps/vision/app — mounted so the web container can import the shared
-# `app.services.hmac_auth` dependency and this module's `DialogueModel`.
+# `app.services.hmac_auth` dependency. It reaches `DialogueModel` by name via
+# `modal.Cls.from_name` (see app/dialogue/web.py), not by importing it from here.
 _APP_DIR = Path(__file__).resolve().parent.parent
 
 # ⬛ THE HTTP FRONT DOOR RUNS ON CPU, NEVER THE GPU IMAGE. A light container with
 # only fastapi + the shared `app` package: no torch, no transformers, no model
-# weights. It dispatches to `DialogueModel` via `.remote()`, so the GPU wakes on
-# demand and scales back to zero — the front door staying warm costs CPU cents,
-# not GPU dollars.
+# weights. It dispatches to `DialogueModel` via `.remote.aio`, so the GPU wakes
+# on demand and scales back to zero — the front door staying warm costs CPU
+# cents, not GPU dollars.
 _web_image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install(
@@ -162,7 +198,14 @@ _web_image = (
     # The SAME secret the vision sidecar uses, so `VISION_HMAC_SECRET` — and
     # therefore the token scheme `verify_hmac` checks — is identical on both
     # services.
-    secrets=[modal.Secret.from_name("thestacks-vision")],
+    secrets=[
+        modal.Secret.from_name("thestacks-vision"),
+        # Bake the per-preview app name into the web container's RUNTIME env, so
+        # _complete's modal.Cls.from_name resolves THIS deployed app rather than
+        # the "stacks-dialogue" default — DIALOGUE_APP_NAME is otherwise only a
+        # deploy-time variable and absent at runtime.
+        modal.Secret.from_dict({"DIALOGUE_APP_NAME": DIALOGUE_APP_NAME}),
+    ],
     # The CPU front door is cheap to keep warm; staying up removes an ASGI cold
     # start from a reader's first turn. The money is in the GPU window above,
     # which keeps its own short scaledown.
