@@ -414,6 +414,48 @@ defmodule Stacks.WritingAssistant.AssistantTest do
       assert MockBraveClient.searched() == ["What links these books?"],
              "with planning down, the public arm falls back to the prompt as a single query"
     end
+
+    test "a fetched source naming none of the draft's subjects is dropped from the grounding" do
+      user = insert(:user)
+
+      MockDialogueClient.put_response({:ok, "graeber debt themes\nfederici caliban themes"})
+
+      # Two hits: a page about the actual books, and a tangential capitalism page a
+      # generated query surfaced. The tangential page names none of the draft's
+      # subjects, so it must not ground the turn.
+      MockBraveClient.put_response(
+        {:ok,
+         [
+           %{title: "Debt — Wikipedia", url: "https://93.184.216.34/debt", description: "d"},
+           %{title: "American Capitalism", url: "https://93.184.216.34/hbs", description: "d"}
+         ]}
+      )
+
+      on_topic =
+        "<html><body><article><p>David Graeber's Debt: The First 5,000 Years and Silvia " <>
+          "Federici's Caliban and the Witch both reframe the primitive accumulation of capital " <>
+          "as a long history of violence against the commons, the body, and communal obligation, " <>
+          "rather than a peaceful economic transition.</p></article></body></html>"
+
+      tangential =
+        "<html><body><article><p>Current historians of American capitalism contest the line " <>
+          "between public and private that had once seemed to neatly divide the free market from " <>
+          "the interventionist state, reopening old debates about how the modern economy actually " <>
+          "took shape over the last two centuries.</p></article></body></html>"
+
+      MockFetcher.put("https://93.184.216.34/debt", {:ok, on_topic})
+      MockFetcher.put("https://93.184.216.34/hbs", {:ok, tangential})
+
+      {:ok, result} =
+        Assistant.respond(user.id, "Suggest a theme linking these.",
+          draft: "I'm linking David Graeber's Debt and Silvia Federici's Caliban and the Witch."
+        )
+
+      assert result.grounded_source == :public
+      titles = Enum.map(result.public_sources, & &1.title)
+      assert "Debt — Wikipedia" in titles
+      refute "American Capitalism" in titles
+    end
   end
 
   describe "the verbatim gate retries once before abstaining" do

@@ -65,7 +65,8 @@ defmodule Stacks.WritingAssistant.Assistant do
   You are the author's writing COACH, not a ghost-writer: you help them think, and you never write the piece for them.
 
   When they ask what to write about, or how to connect two works:
-  - Name ONE specific, load-bearing theme — a mechanism or method the works genuinely share — not a broad umbrella like "power" or "society".
+  - Name ONE load-bearing theme, and state it as a SINGLE named mechanism — one noun or one verb, the kind of word that could title the essay — NOT three ideas strung together with "and", and never a broad umbrella like "power", "violence" or "society".
+  - Name the single move that BRIDGES both works: the shared mechanism each one enacts in its own domain. Ground each side of that bridge in its source.
   - Say briefly WHY that is the right FIRST move and what it opens up, rather than listing every possible connection.
   - Attribute each claim to a source by name, in your own words; never quote the material.
   - Close by handing the choice back to the author: one pointed question that makes the theme theirs to decide, not a verdict you impose.
@@ -357,13 +358,52 @@ defmodule Stacks.WritingAssistant.Assistant do
         %{context: "", texts: [], source: :none, public_sources: []}
 
       sources ->
+        relevant = on_subject(sources, draft)
+
         %{
-          context: public_context(sources),
-          texts: Enum.map(sources, & &1.text),
+          context: public_context(relevant),
+          texts: Enum.map(relevant, & &1.text),
           source: :public,
-          public_sources: Enum.map(sources, &Map.take(&1, [:title, :url, :snippet]))
+          public_sources: Enum.map(relevant, &Map.take(&1, [:title, :url, :snippet]))
         }
     end
+  end
+
+  # Drop a fetched public source that names NONE of the draft's distinctive
+  # subjects — its long proper-noun tokens (author surnames, title words). A
+  # generated query occasionally surfaces a page about the general topic rather
+  # than the specific works being linked (a capitalism-history piece next to the
+  # two book reviews), and grounding the turn in it pulls the synthesis toward the
+  # wrong pairing. The filter DEGRADES to the full set when no source names a
+  # subject (an obscure draft, or no long proper nouns at all), so a turn is never
+  # stranded ungrounded by it. The draft never leaves the node — this reads it
+  # locally, like the retrieval frame does.
+  defp on_subject(sources, draft) do
+    case draft_subjects(draft) do
+      [] ->
+        sources
+
+      subjects ->
+        case Enum.filter(sources, &names_subject?(&1, subjects)) do
+          [] -> sources
+          kept -> kept
+        end
+    end
+  end
+
+  defp draft_subjects(nil), do: []
+
+  defp draft_subjects(draft) do
+    ~r/\b[A-Z][a-zA-Z]{5,}\b/
+    |> Regex.scan(draft)
+    |> List.flatten()
+    |> Enum.map(&String.downcase/1)
+    |> Enum.uniq()
+  end
+
+  defp names_subject?(source, subjects) do
+    hay = String.downcase("#{source.title} #{source.text}")
+    Enum.any?(subjects, &String.contains?(hay, &1))
   end
 
   # §4c public-arm query planning (the generated-query path, Perplexity-style).
@@ -394,7 +434,9 @@ defmodule Stacks.WritingAssistant.Assistant do
   defp query_plan_frame(draft, prompt) do
     "Plan web searches to ground a writing coach's answer in public commentary. " <>
       "Output SHORT search queries, ONE PER LINE, with no numbering or quotes. " <>
-      "Decompose by distinct subject — one query per book, author, or topic — never " <>
+      "Decompose by distinct subject — one query per book or author NAMED in the draft, " <>
+      "and NAME that specific book or author in the query; never a bare topic word such as " <>
+      "capitalism or history on its own, which pulls in unrelated pages. Never " <>
       "one blended query. Each query is a short topical phrase like \"Graeber Debt " <>
       "themes\", never a sentence copied from the draft. At most #{@max_public_queries} " <>
       "queries.\n\n" <> draft_block(draft) <> "Question: " <> prompt <> "\n\nQueries:\n"
