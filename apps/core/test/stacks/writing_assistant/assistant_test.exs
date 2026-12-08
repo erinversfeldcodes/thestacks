@@ -456,6 +456,44 @@ defmodule Stacks.WritingAssistant.AssistantTest do
       assert "Debt — Wikipedia" in titles
       refute "American Capitalism" in titles
     end
+
+    test "the subject filter works on a lowercase draft, not only capitalised names" do
+      user = insert(:user)
+
+      MockDialogueClient.put_response({:ok, "graeber debt themes\nfederici caliban themes"})
+
+      MockBraveClient.put_response(
+        {:ok,
+         [
+           %{title: "Debt — Wikipedia", url: "https://93.184.216.34/debt", description: "d"},
+           %{title: "American Capitalism", url: "https://93.184.216.34/hbs", description: "d"}
+         ]}
+      )
+
+      on_topic =
+        "<html><body><article><p>graeber's debt and federici's caliban and the witch both " <>
+          "reframe the primitive accumulation of capital as a long history of violence against " <>
+          "the commons, the body, and communal obligation across five thousand years of " <>
+          "human economies.</p></article></body></html>"
+
+      tangential =
+        "<html><body><article><p>Current historians of american capitalism contest the line " <>
+          "between public and private that had once seemed to neatly divide the free market from " <>
+          "the interventionist state over the last two centuries of economic change.</p></article></body></html>"
+
+      MockFetcher.put("https://93.184.216.34/debt", {:ok, on_topic})
+      MockFetcher.put("https://93.184.216.34/hbs", {:ok, tangential})
+
+      {:ok, result} =
+        Assistant.respond(user.id, "Suggest a theme linking these.",
+          draft:
+            "debt by david graeber and silvia federici's caliban and the witch feel like one book"
+        )
+
+      titles = Enum.map(result.public_sources, & &1.title)
+      assert "Debt — Wikipedia" in titles
+      refute "American Capitalism" in titles
+    end
   end
 
   describe "the verbatim gate retries once before abstaining" do

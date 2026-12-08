@@ -47,6 +47,9 @@ defmodule Stacks.WritingAssistant.Assistant do
   # topical phrase, never a sentence lifted from the draft (the §4b leak cap).
   @max_public_queries 4
   @max_query_chars 120
+  # Public-arm grounding keeps at most this many fetched sources, chosen to be
+  # on-subject and balanced across the works the draft names (`balance_on_subject/3`).
+  @public_ground_top_k 3
   # Regenerate at most this many times when the verbatim gate blocks, before
   # abstaining — a strict gate without a retry abstains too eagerly on public turns.
   @verbatim_retries 1
@@ -357,52 +360,78 @@ defmodule Stacks.WritingAssistant.Assistant do
         %{context: "", texts: [], source: :none, public_sources: []}
 
       sources ->
-        relevant = on_subject(sources, draft)
+        grounded = balance_on_subject(sources, draft, queries)
 
         %{
-          context: public_context(relevant),
-          texts: Enum.map(relevant, & &1.text),
+          context: public_context(grounded),
+          texts: Enum.map(grounded, & &1.text),
           source: :public,
-          public_sources: Enum.map(relevant, &Map.take(&1, [:title, :url, :snippet]))
+          public_sources: Enum.map(grounded, &Map.take(&1, [:title, :url, :snippet]))
         }
     end
   end
 
-  # Drop a fetched public source that names NONE of the draft's distinctive
-  # subjects — its long proper-noun tokens (author surnames, title words). A
-  # generated query occasionally surfaces a page about the general topic rather
-  # than the specific works being linked (a capitalism-history piece next to the
-  # two book reviews), and grounding the turn in it pulls the synthesis toward the
-  # wrong pairing. The filter DEGRADES to the full set when no source names a
-  # subject (an obscure draft, or no long proper nouns at all), so a turn is never
-  # stranded ungrounded by it. The draft never leaves the node — this reads it
-  # locally, like the retrieval frame does.
-  defp on_subject(sources, draft) do
-    case draft_subjects(draft) do
+  # Keep only fetched public sources that name one of the draft's distinctive
+  # subjects, then balance what survives across those subjects. Two failures this
+  # fixes: a generated query sometimes surfaces a page about the general topic
+  # rather than the specific works (a capitalism-history piece beside the two book
+  # reviews), and one work's richer web presence can crowd the other out (three
+  # Graeber hits to one Federici). Subjects are matched case-INSENSITIVELY — a
+  # casual lowercase draft ("debt by david graeber…") is the common case, so
+  # capitalisation is not a usable signal. Degrades to the unfiltered head when no
+  # source names a subject, so a turn is never stranded. The draft never leaves the
+  # node; this reads it locally, as the frame does.
+  defp balance_on_subject(sources, draft, queries) do
+    case subject_anchors(draft, queries) do
       [] ->
-        sources
+        Enum.take(sources, @public_ground_top_k)
 
-      subjects ->
-        case Enum.filter(sources, &names_subject?(&1, subjects)) do
-          [] -> sources
-          kept -> kept
+      anchors ->
+        tagged =
+          sources
+          |> Enum.map(fn source -> {source, Enum.filter(anchors, &names?(source, &1))} end)
+          |> Enum.reject(fn {_source, hits} -> hits == [] end)
+
+        case tagged do
+          [] -> Enum.take(sources, @public_ground_top_k)
+          kept -> kept |> round_robin_by_subject() |> Enum.take(@public_ground_top_k)
         end
     end
   end
 
-  defp draft_subjects(nil), do: []
+  # The subjects both signals confirm: the draft's distinctive terms intersected
+  # with the planner's query terms. The intersection drops the queries' generic
+  # words ("themes") and the draft's filler ("written", "together"), leaving the
+  # named books and authors — the author's actual subjects, lowercased.
+  defp subject_anchors(nil, _queries), do: []
 
-  defp draft_subjects(draft) do
-    ~r/\b[A-Z][a-zA-Z]{5,}\b/
-    |> Regex.scan(draft)
-    |> List.flatten()
-    |> Enum.map(&String.downcase/1)
+  defp subject_anchors(draft, queries) do
+    query_terms = queries |> Enum.join(" ") |> distinctive_terms() |> MapSet.new()
+    draft |> distinctive_terms() |> Enum.filter(&MapSet.member?(query_terms, &1))
+  end
+
+  defp distinctive_terms(text) do
+    text
+    |> String.downcase()
+    |> String.split(~r/[^a-z0-9]+/u, trim: true)
+    |> Enum.filter(&(String.length(&1) >= 5))
     |> Enum.uniq()
   end
 
-  defp names_subject?(source, subjects) do
-    hay = String.downcase("#{source.title} #{source.text}")
-    Enum.any?(subjects, &String.contains?(hay, &1))
+  defp names?(source, anchor) do
+    String.contains?(String.downcase("#{source.title} #{source.text}"), anchor)
+  end
+
+  # Round-robin across subject groups (keyed by the anchor set a source matches),
+  # so the kept head alternates works before doubling any up — the same interleave
+  # the public arm runs across queries, now run across subjects.
+  defp round_robin_by_subject(tagged) do
+    tagged
+    |> Enum.group_by(fn {_source, hits} -> Enum.sort(hits) end)
+    |> Map.values()
+    |> Enum.flat_map(&Enum.with_index/1)
+    |> Enum.sort_by(fn {_entry, rank} -> rank end)
+    |> Enum.map(fn {{source, _hits}, _rank} -> source end)
   end
 
   # §4c public-arm query planning (the generated-query path, Perplexity-style).
