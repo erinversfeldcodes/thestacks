@@ -48,7 +48,7 @@ def test_respond_returns_text_shape_for_a_valid_signed_request() -> None:
     assert resp.json() == {"text": _REPLY}
     # The parsed body reached the model — and was actually awaited — in the
     # positional order the handler passes to the dispatch seam.
-    model.assert_awaited_once_with("What should I read next?", 64, "u-1")
+    model.assert_awaited_once_with("What should I read next?", 64, "u-1", None)
 
 
 def test_respond_applies_defaults_for_omitted_fields() -> None:
@@ -65,7 +65,25 @@ def test_respond_applies_defaults_for_omitted_fields() -> None:
         )
 
     assert resp.status_code == 200
-    model.assert_awaited_once_with("hello", 256, None)
+    model.assert_awaited_once_with("hello", 256, None, None)
+
+
+def test_respond_threads_the_system_turn_to_the_dispatch() -> None:
+    """A `system` field (the coaching + no-verbatim rules) reaches the GPU
+    dispatch as its fourth positional arg, so the serve layer can render it as the
+    chat template's system turn rather than inlining it into the user text."""
+    with (
+        patch("app.dialogue.web._complete", new_callable=AsyncMock, return_value=_REPLY) as model,
+        TestClient(app) as client,
+    ):
+        resp = client.post(
+            _PATH,
+            json={"prompt": "link these two books", "system": "COACHING RULES"},
+            headers=_make_header(),
+        )
+
+    assert resp.status_code == 200
+    model.assert_awaited_once_with("link these two books", 256, None, "COACHING RULES")
 
 
 def test_respond_without_token_returns_401_and_never_dispatches() -> None:

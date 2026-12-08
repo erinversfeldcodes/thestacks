@@ -42,18 +42,23 @@ class RespondRequest(BaseModel):
     """A single dialogue turn. `max_tokens` caps the generation length and
     defaults to the same value the GPU method does; `user_id` selects a shipped
     LoRA adapter when one exists, and is null for the base-model (RAG-only)
-    default."""
+    default. `system` is the optional system-role turn (the coaching + no-verbatim
+    rules) rendered through the model's chat template; null for callers (e.g.
+    query planning) that send a bare user turn."""
 
     prompt: str
     max_tokens: int = _DEFAULT_MAX_TOKENS
     user_id: str | None = None
+    system: str | None = None
 
 
 class RespondResponse(BaseModel):
     text: str
 
 
-async def _complete(prompt: str, max_tokens: int, user_id: str | None) -> str:
+async def _complete(
+    prompt: str, max_tokens: int, user_id: str | None, system: str | None = None
+) -> str:
     """Dispatch one completion to the DEPLOYED GPU dialogue class.
 
     `modal`/`os` are imported lazily so this module — and the unit tests that
@@ -79,7 +84,7 @@ async def _complete(prompt: str, max_tokens: int, user_id: str | None) -> str:
     model = modal.Cls.from_name(
         os.environ.get("DIALOGUE_APP_NAME", "stacks-dialogue"), "DialogueModel"
     )
-    result = await model().complete.remote.aio(prompt, user_id, max_tokens)
+    result = await model().complete.remote.aio(prompt, user_id, max_tokens, system)
     return str(result)
 
 
@@ -130,7 +135,7 @@ async def respond(body: RespondRequest) -> RespondResponse | JSONResponse:
     """
     try:
         text = await asyncio.wait_for(
-            _complete(body.prompt, body.max_tokens, body.user_id),
+            _complete(body.prompt, body.max_tokens, body.user_id, body.system),
             timeout=_WARMING_THRESHOLD_S,
         )
     except TimeoutError:

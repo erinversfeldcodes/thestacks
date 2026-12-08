@@ -147,10 +147,26 @@ class DialogueModel:
         return True
 
     @modal.method()
-    def complete(self, prompt: str, user_id: str | None = None, max_new_tokens: int = 256) -> str:
+    def complete(
+        self,
+        prompt: str,
+        user_id: str | None = None,
+        max_new_tokens: int = 256,
+        system: str | None = None,
+    ) -> str:
         """Generate a completion. A user's adapter is applied ONLY when a SHIPPED
         marker sits beside it (the ship-gate cleared it); otherwise the base model
-        serves, which is the RAG-only default."""
+        serves, which is the RAG-only default.
+
+        The turn is rendered through the model's CHAT TEMPLATE — an optional
+        `system` turn (the coaching + no-verbatim rules) and the `user` turn
+        (grounding + draft + question) — NOT concatenated into one raw string. Fed
+        a flat transcript, an instruct model echoes its own instructions back and
+        then runs past its answer into invented "Author:"/"Help:" turns; the
+        template keeps the rules in the system role (which Llama-3.1-Instruct does
+        not echo) and closes the assistant turn on ``<|eot_id|>``. ``stop_strings``
+        is the belt to that end-of-turn braces — a stray turn label ends the
+        generation even if a terminator token is missed."""
         import os
 
         import torch
@@ -161,12 +177,35 @@ class DialogueModel:
 
             model = PeftModel.from_pretrained(self.model, f"{ADAPTER_ROOT}/{user_id}")
 
-        ids = self.tokenizer(prompt, return_tensors="pt").to(model.device)
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+
+        inputs = self.tokenizer.apply_chat_template(
+            messages,
+            add_generation_prompt=True,
+            return_tensors="pt",
+            return_dict=True,
+        ).to(model.device)
+
+        # Llama-3.1-Instruct closes its turn on <|eot_id|>, which bare `eos` does
+        # not cover — include both so generation stops at the end of the reply.
+        eot = self.tokenizer.convert_tokens_to_ids("<|eot_id|>")
+        terminators = [t for t in (self.tokenizer.eos_token_id, eot) if isinstance(t, int)]
+
+        prompt_len = inputs["input_ids"].shape[1]
         with torch.no_grad():
-            out = model.generate(**ids, max_new_tokens=max_new_tokens, do_sample=False)
-        return str(
-            self.tokenizer.decode(out[0][ids["input_ids"].shape[1] :], skip_special_tokens=True)
-        )
+            out = model.generate(
+                **inputs,
+                max_new_tokens=max_new_tokens,
+                do_sample=False,
+                eos_token_id=terminators,
+                pad_token_id=self.tokenizer.pad_token_id,
+                stop_strings=["\nAuthor:", "\nHelp:"],
+                tokenizer=self.tokenizer,
+            )
+        return str(self.tokenizer.decode(out[0][prompt_len:], skip_special_tokens=True))
 
 
 # apps/vision/app — mounted so the web container can import the shared

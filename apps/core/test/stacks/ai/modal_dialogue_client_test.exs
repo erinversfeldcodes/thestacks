@@ -55,23 +55,30 @@ defmodule Stacks.AI.ModalDialogueClientTest do
       assert sig == expected, "signature #{sig} did not match the POST./respond HMAC #{expected}"
     end
 
-    test "the body carries prompt, max_tokens (default 256) and a null user_id" do
+    test "the body carries prompt, max_tokens (default 256), a null user_id and a null system" do
       req = ModalDialogueClient.build_request("the moors at dawn", [])
 
       assert Jason.decode!(req.body) == %{
                "prompt" => "the moors at dawn",
                "max_tokens" => 256,
-               "user_id" => nil
+               "user_id" => nil,
+               "system" => nil
              }
     end
 
-    test "max_tokens and user_id are threaded from opts" do
-      req = ModalDialogueClient.build_request("x", max_tokens: 64, user_id: "author-1")
+    test "max_tokens, user_id and system are threaded from opts" do
+      req =
+        ModalDialogueClient.build_request("x",
+          max_tokens: 64,
+          user_id: "author-1",
+          system: "COACHING RULES"
+        )
 
       assert Jason.decode!(req.body) == %{
                "prompt" => "x",
                "max_tokens" => 64,
-               "user_id" => "author-1"
+               "user_id" => "author-1",
+               "system" => "COACHING RULES"
              }
     end
   end

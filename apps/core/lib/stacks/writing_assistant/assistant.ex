@@ -50,6 +50,28 @@ defmodule Stacks.WritingAssistant.Assistant do
   # Regenerate at most this many times when the verbatim gate blocks, before
   # abstaining — a strict gate without a retry abstains too eagerly on public turns.
   @verbatim_retries 1
+
+  # The reply's token ceiling, passed to the dialogue serve layer. A grounded
+  # coaching answer that names a theme, justifies it, attributes each source and
+  # ends on a question needs more room than the serve-layer default — the old
+  # 256-token cap truncated the reply mid-thought.
+  @answer_max_tokens 768
+
+  # The coaching contract: the SYSTEM turn that shapes every reply (paired with
+  # the no-verbatim rule in `system_frame/0`). Kept in the system role, NOT inline
+  # in the user turn, so an instruct model follows it silently instead of parroting
+  # it back and then running past its answer into invented turns.
+  @coaching_contract """
+  You are the author's writing COACH, not a ghost-writer: you help them think, and you never write the piece for them.
+
+  When they ask what to write about, or how to connect two works:
+  - Name ONE specific, load-bearing theme — a mechanism or method the works genuinely share — not a broad umbrella like "power" or "society".
+  - Say briefly WHY that is the right FIRST move and what it opens up, rather than listing every possible connection.
+  - Attribute each claim to a source by name, in your own words; never quote the material.
+  - Close by handing the choice back to the author: one pointed question that makes the theme theirs to decide, not a verdict you impose.
+
+  Reply once, in prose, speaking directly to the author. Do not greet, do not label speakers, and do not continue the conversation or invent further turns.
+  """
   # The dialogue model runs on its OWN serverless model, set here and read by
   # both the generation call and the controller's session stamp so the two never
   # disagree. Deliberately NOT `TogetherClient`'s shared `@model`: that seam also
@@ -262,7 +284,7 @@ defmodule Stacks.WritingAssistant.Assistant do
     grounding = ground(user_id, spans, draft, prompt, opts)
 
     complete_gated(
-      frame(grounding.context, draft, prompt),
+      user_frame(grounding.context, draft, prompt),
       spans,
       grounding,
       user_id,
@@ -280,12 +302,23 @@ defmodule Stacks.WritingAssistant.Assistant do
   # the identical blocked text. The retry therefore changes the INPUT — it appends
   # a paraphrase instruction — which both varies the greedy output and targets the
   # exact cause of the block.
-  defp complete_gated(frame, spans, grounding, user_id, attempts_left) do
-    case dialogue_client().complete(frame, model: dialogue_model(), user_id: user_id) do
+  defp complete_gated(user_content, spans, grounding, user_id, attempts_left) do
+    case dialogue_client().complete(user_content,
+           system: system_frame(),
+           max_tokens: @answer_max_tokens,
+           model: dialogue_model(),
+           user_id: user_id
+         ) do
       {:ok, response} ->
         case OutputGate.verbatim(response, grounding.texts) do
           {:block, :verbatim, _run} when attempts_left > 0 ->
-            complete_gated(paraphrase_retry(frame), spans, grounding, user_id, attempts_left - 1)
+            complete_gated(
+              paraphrase_retry(user_content),
+              spans,
+              grounding,
+              user_id,
+              attempts_left - 1
+            )
 
           verdict ->
             gate_result(verdict, response, spans, grounding)
@@ -444,20 +477,23 @@ defmodule Stacks.WritingAssistant.Assistant do
       "Refer to a source by its number and name it:\n\n" <> body <> "\n\n"
   end
 
-  defp frame(context, draft, prompt) do
-    # ⚠️ The closing instruction + "Your reply:" terminator exist to stop the 8B
-    # continuing the exchange. Framed as a bare "Author: <prompt>" transcript it
-    # would hallucinate the NEXT turns too — emitting a fake "Help:"/"Author:"
-    # back-and-forth after its real answer. A stop sequence in the serve layer
-    # would be the belt-and-braces complement; this is the braces.
-    OutputGate.never_verbatim_rule() <>
-      "\n\n" <>
-      context <>
-      draft_block(draft) <>
-      "The author has asked you, their writing coach, the message below. Reply " <>
-      "to them once, directly, and then stop — do not continue the conversation, " <>
-      "invent further turns, or label speakers.\n\n" <>
-      "Author: " <> prompt <> "\n\nYour reply:"
+  # The USER turn: the grounding the reply must stand on, the author's current
+  # draft, and their actual message — nothing else. The coaching rules and the
+  # "reply once" discipline live in the SYSTEM turn (`system_frame/0`), never
+  # inline here. Framed as a flat "Author: <prompt>\n\nYour reply:" transcript the
+  # 8B echoed its own instructions back and then hallucinated the NEXT turns — a
+  # fake "Help:"/"Author:" exchange after its real answer. The serve layer now
+  # renders these two turns through the model's chat template and stops the reply
+  # on the end-of-turn token, which is the belt-and-braces that comment wanted.
+  defp user_frame(context, draft, prompt) do
+    context <> draft_block(draft) <> prompt
+  end
+
+  # The SYSTEM turn: the no-verbatim rule plus the coaching contract that shape
+  # every reply. Held in the system role so the model obeys it silently rather
+  # than reproducing it in the answer.
+  defp system_frame do
+    OutputGate.never_verbatim_rule() <> "\n\n" <> @coaching_contract
   end
 
   # The author's current draft, shown to the model as the thing to ground help

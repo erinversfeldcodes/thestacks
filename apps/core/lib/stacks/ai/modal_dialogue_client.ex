@@ -9,7 +9,10 @@ defmodule Stacks.AI.ModalDialogueClient do
           `X-Internal-Token` — the SAME scheme as `Stacks.AI.Client`:
           `<unix_ts>.<HMAC-SHA256(secret, "<ts>.POST./respond")>`, secret in
           `VISION_HMAC_SECRET`.
-        * Request body `{"prompt": <str>, "max_tokens": <int>, "user_id": <str|null>}`.
+        * Request body
+          `{"prompt": <str>, "max_tokens": <int>, "user_id": <str|null>, "system": <str|null>}`
+          — `system` carries the coaching + no-verbatim rules as the chat
+          template's system turn; null for a bare user turn (e.g. query planning).
         * `200` → `{"text": <str>}`; any non-200 → `{"error": <str>}`.
 
       Swappable via `config :core, :dialogue_client` (this vs
@@ -111,7 +114,8 @@ defmodule Stacks.AI.ModalDialogueClient do
       Jason.encode!(%{
         prompt: prompt,
         max_tokens: Keyword.get(opts, :max_tokens, @default_max_tokens),
-        user_id: Keyword.get(opts, :user_id)
+        user_id: Keyword.get(opts, :user_id),
+        system: Keyword.get(opts, :system)
       })
 
     Finch.build(
