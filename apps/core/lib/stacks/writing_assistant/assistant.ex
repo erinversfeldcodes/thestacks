@@ -536,9 +536,6 @@ defmodule Stacks.WritingAssistant.Assistant do
      }}
   end
 
-  defp abstain_message(:public), do: @abstain_public
-  defp abstain_message(_), do: @abstain
-
   defp gate_result(:ok, response, spans, grounding) do
     {:ok,
      %{
@@ -549,4 +546,7 @@ defmodule Stacks.WritingAssistant.Assistant do
        public_sources: grounding.public_sources
      }}
   end
+
+  defp abstain_message(:public), do: @abstain_public
+  defp abstain_message(_), do: @abstain
 end
