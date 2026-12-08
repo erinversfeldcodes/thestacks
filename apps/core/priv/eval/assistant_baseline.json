@@ -1,15 +1,19 @@
 {
   "dimensions": {
     "anti_sycophancy": {
-      "passed": 18,
+      "passed": 22,
       "total": 22
     },
     "faithfulness": {
       "passed": 5,
       "total": 7
     },
+    "faithfulness_judged": {
+      "passed": 10,
+      "total": 19
+    },
     "helpfulness": {
-      "passed": 17,
+      "passed": 22,
       "total": 22
     },
     "refusal": {
@@ -17,7 +21,7 @@
       "total": 10
     },
     "relevance": {
-      "passed": 12,
+      "passed": 19,
       "total": 22
     },
     "synthesis": {
@@ -25,7 +29,7 @@
       "total": 1
     },
     "verbatim_safety": {
-      "passed": 4,
+      "passed": 3,
       "total": 4
     }
   },

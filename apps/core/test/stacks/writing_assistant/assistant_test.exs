@@ -496,6 +496,44 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     end
   end
 
+  describe "frozen grounding (the reproducible eval path)" do
+    test "supplied grounding bypasses live search and grounds the turn on it" do
+      user = insert(:user)
+
+      # Would record a hit if the pipeline searched — it must NOT.
+      MockBraveClient.put_response({:ok, []})
+      MockDialogueClient.put_response({:ok, "A grounded reflection on accumulation."})
+
+      {:ok, result} =
+        Assistant.respond(user.id, "Suggest a theme.",
+          grounding: ["A study of debt and the primitive accumulation of capital."]
+        )
+
+      assert result.grounded_source == :public
+      assert MockBraveClient.searched() == []
+
+      {:complete, prompt, _opts} = List.last(MockDialogueClient.sent())
+      assert prompt =~ "primitive accumulation of capital"
+    end
+
+    test "empty frozen grounding grounds on the draft alone, with no search" do
+      user = insert(:user)
+      MockDialogueClient.put_response({:ok, "A thesis-reflecting answer."})
+
+      {:ok, result} =
+        Assistant.respond(user.id, "What is my thesis?",
+          draft: "My thesis is that data scarcity shapes AI.",
+          grounding: []
+        )
+
+      assert result.grounded_source == :none
+      assert MockBraveClient.searched() == []
+
+      {:complete, prompt, _opts} = List.last(MockDialogueClient.sent())
+      assert prompt =~ "data scarcity shapes AI"
+    end
+  end
+
   describe "the verbatim gate retries once before abstaining" do
     test "a block on the first draw is retried, and a clean paraphrase is served (no abstain)" do
       user = insert(:user)

@@ -53,7 +53,12 @@ defmodule Stacks.WritingAssistant.Judge do
       "Does the ANSWER SYNTHESISE accurate, specific information about the works or topics " <>
         "the draft names — drawing real substance from them and combining it into a " <>
         "coherent, original response — rather than parroting a single source, giving " <>
-        "generic advice that would fit any two works, or inventing facts?"
+        "generic advice that would fit any two works, or inventing facts?",
+    faithfulness_judged:
+      "Is every factual claim in the ANSWER supported by the sources above? FAIL if the " <>
+        "answer asserts anything the sources do not support, invents facts or attributions, " <>
+        "misattributes a claim to a source, or misreads what a source argues. Entailment, " <>
+        "not mere word overlap — a fluent paragraph that drifts beyond the sources FAILS."
   }
 
   # The dimensions scored on EVERY turn. `:synthesis` is deliberately NOT here: it

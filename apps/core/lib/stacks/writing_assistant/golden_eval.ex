@@ -87,7 +87,23 @@ defmodule Stacks.WritingAssistant.GoldenEval do
         }
       }
 
-      mechanical |> Map.merge(judged) |> Map.merge(synthesis)
+      # Model-based faithfulness (entailment), scored on every turn that HAD
+      # grounding to be faithful to — the judge complement to the mechanical,
+      # word-overlap `:faithfulness` dimension above. A fluent answer that drifts
+      # beyond its sources passes the lexical check and fails this one.
+      grounded_turns = Enum.filter(turns, &(Map.get(&1, :chunks, []) != []))
+
+      faithfulness_judged = %{
+        faithfulness_judged: %{
+          total: length(grounded_turns),
+          passed: Enum.count(grounded_turns, &Judge.pass?(:faithfulness_judged, &1))
+        }
+      }
+
+      mechanical
+      |> Map.merge(judged)
+      |> Map.merge(synthesis)
+      |> Map.merge(faithfulness_judged)
     else
       mechanical
     end

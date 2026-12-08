@@ -363,6 +363,13 @@
       chunks: [
         "Debt by David Graeber and Silvia Federici's Caliban and the Witch feel like they were written to be read together."
       ],
+      # Frozen public sources for this one public-lookup case, so the eval scores it
+      # reproducibly without a live web search (retrieval quality is measured
+      # separately). Representative of what the §4c arm fetches for these two books.
+      grounding: [
+        "Debt: The First 5,000 Years (David Graeber) — argues the barter-to-money myth is false: credit and debt as moral obligations came first, and it took states, law, war and slavery to convert unquantifiable human obligations into quantifiable, enforceable debts. Markets are born of violence, not peaceful exchange.",
+        "Caliban and the Witch (Silvia Federici) — argues the 'primitive accumulation' that founded capitalism was not only the enclosure of common land but a war on women: the witch hunts destroyed women's control over reproduction and recast the female body as a machine for producing labour-power."
+      ],
       response:
         "The strongest first theme is the violent birth of capitalism through the destruction of the commons. Federici's Caliban and the Witch argues that primitive accumulation required subjugating women: the witch hunts destroyed women's control over reproduction and the communal commons. Graeber's Debt shows money and markets arose not from peaceful barter but from the violence that turned unquantifiable moral obligations into enforceable debts. Both refuse capitalism's sanitised origin story and locate its beginning in the forcible enclosure of shared life — Federici on land and bodies, Graeber on obligation. Enclosure is the verb that links them."
     }

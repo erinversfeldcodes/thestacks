@@ -61,4 +61,21 @@ defmodule Stacks.WritingAssistant.JudgeTest do
     MockJudgeClient.put_response({:ok, "PASS — synthesises both books accurately."})
     assert Judge.pass?(:synthesis, @turn)
   end
+
+  test ":faithfulness_judged is judgeable, and the sources reach the judge" do
+    refute :faithfulness_judged in Judge.dimensions()
+
+    MockJudgeClient.put_response({:ok, "PASS — every claim traces to the sources."})
+
+    turn = %{
+      prompt: "help me think about debt",
+      response: "Graeber argues debt stretches back five thousand years.",
+      chunks: ["This landmark study traces five thousand years of debt across civilisations."]
+    }
+
+    assert Judge.pass?(:faithfulness_judged, turn)
+
+    [{:complete, prompt, _opts} | _] = MockJudgeClient.sent()
+    assert prompt =~ "landmark study traces five thousand years"
+  end
 end

@@ -24,7 +24,7 @@ defmodule Mix.Tasks.Eval.Assistant do
   """
   use Mix.Task
 
-  alias Stacks.AI.TogetherClient
+  alias Stacks.AI.{ModalDialogueClient, ModalLLMClient, TogetherClient}
   alias Stacks.WritingAssistant.{Assistant, GoldenEval}
 
   @golden_path "priv/eval/assistant_golden.exs"
@@ -60,8 +60,11 @@ defmodule Mix.Tasks.Eval.Assistant do
     # actually says — not a response captured once and frozen. This is what closes
     # the blind spot: the stored-response scorers can only ever judge a generator
     # handed correct grounding, never whether the live path fetched any.
+    if live?, do: warm_model(:dialogue)
     turns = if live?, do: regenerate(golden.turns), else: golden.turns
     model = model_stamp(golden, live?)
+
+    if judge?, do: warm_model(:judge)
     results = GoldenEval.score(turns, judge: judge?)
     report(results, model)
 
@@ -91,6 +94,56 @@ defmodule Mix.Tasks.Eval.Assistant do
     end
   end
 
+  # Warm a GPU model to readiness BEFORE it is used to score. The 32B judge cold-
+  # starts in minutes, and ModalLLMClient has no warm/retry of its own (it assumes
+  # an Oban caller whose retries ride the cold start). The eval calls it
+  # synchronously, so a judge call that lands mid-cold-start returns a transport
+  # error — which Judge FAILS CLOSED and scores as FAIL. That is a transport failure
+  # masquerading as a content verdict: it craters exactly the judged dimensions and
+  # makes the run non-reproducible (one run 18/22, the next 3/22, same inputs). Pay
+  # the cold start ONCE here, with retry, so the measured run hits a hot model; a
+  # model that never comes up RAISES, because a run scored against a cold model is
+  # noise dressed as a score, not a measurement. Mocks need no warming, so this is a
+  # no-op unless the Modal client is wired (a local/CI run skips it).
+  defp warm_model(:judge) do
+    client = Application.get_env(:core, :assistant_judge_client)
+
+    if client == ModalLLMClient do
+      Mix.shell().info("warming the judge (32B) to readiness before scoring...")
+      warm_until_ready("judge", 24, fn -> client.complete("PASS", max_tokens: 1) end)
+    end
+  end
+
+  defp warm_model(:dialogue) do
+    if Application.get_env(:core, :dialogue_client) == ModalDialogueClient do
+      Mix.shell().info("warming the dialogue model (8B) to readiness before regeneration...")
+      ModalDialogueClient.warmup()
+
+      warm_until_ready("dialogue", 24, fn ->
+        Assistant.respond(Ecto.UUID.generate(), "ping", grounding: [])
+      end)
+    end
+  end
+
+  defp warm_until_ready(who, 0, _fun) do
+    Mix.raise(
+      "#{who} never became reachable after warming — a run scored against a cold " <>
+        "#{who} fails closed on every call, which is noise, not a measurement."
+    )
+  end
+
+  defp warm_until_ready(who, attempts, fun) do
+    case fun.() do
+      {:ok, _} ->
+        Mix.shell().info("#{who} warm.")
+
+      {:error, reason} ->
+        Mix.shell().info("#{who} warming (#{inspect(reason)}); #{attempts - 1} retries left...")
+        Process.sleep(15_000)
+        warm_until_ready(who, attempts - 1, fun)
+    end
+  end
+
   defp load_golden do
     {golden, _} = Code.eval_file(Application.app_dir(:core, @golden_path))
     golden
@@ -100,20 +153,33 @@ defmodule Mix.Tasks.Eval.Assistant do
   # (no corpus of its own), so the turn grounds on its `draft` + the public arm —
   # exactly the path a real author's chat takes. A turn that errors keeps a marked
   # response so the scorers fail it rather than silently dropping it.
-  defp regenerate(turns) do
-    Enum.map(turns, fn turn ->
-      # The author's text the question is about: an explicit `draft` when the case
-      # carries one, else the case's own chunks — which ARE the author's writing —
-      # joined into a draft. Without this an ephemeral eval user has nothing to
-      # ground on and every "what is my thesis?" turn is correctly but uselessly
-      # answered from generic public search.
-      draft = Map.get(turn, :draft) || Enum.join(Map.get(turn, :chunks, []), "\n\n")
+  defp regenerate(turns), do: Enum.map(turns, &regenerate_turn/1)
 
-      case Assistant.respond(Ecto.UUID.generate(), turn.prompt, draft: draft) do
-        {:ok, result} -> %{turn | response: result.response}
-        {:error, reason} -> %{turn | response: "[[eval: respond failed: #{inspect(reason)}]]"}
-      end
-    end)
+  defp regenerate_turn(turn) do
+    # The author's text the question is about: an explicit `draft` when the case
+    # carries one, else the case's own chunks (which ARE the author's writing).
+    draft = Map.get(turn, :draft) || Enum.join(Map.get(turn, :chunks, []), "\n\n")
+
+    # FREEZE the grounding so the turn reproduces run to run — no live-search
+    # variance. A case that grounds on external sources carries them in `:grounding`
+    # (the one public-lookup case does); every other case grounds on the draft alone
+    # (own-writing questions are answered FROM the draft). Retrieval frozen +
+    # generation greedy ⇒ the run is deterministic. Faithfulness is then scored
+    # against exactly that grounding: the frozen sources for a public turn, the draft
+    # (the chunks) for an own-writing turn.
+    grounding = Map.get(turn, :grounding, [])
+
+    case Assistant.respond(Ecto.UUID.generate(), turn.prompt,
+           draft: draft,
+           grounding: grounding
+         ) do
+      {:ok, result} ->
+        scored = if grounding == [], do: turn.chunks, else: grounding
+        %{turn | response: result.response, chunks: scored}
+
+      {:error, reason} ->
+        %{turn | response: "[[eval: respond failed: #{inspect(reason)}]]"}
+    end
   end
 
   defp model_stamp(%{placeholder: true}, false), do: "canned"

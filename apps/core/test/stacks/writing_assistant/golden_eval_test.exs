@@ -168,4 +168,36 @@ defmodule Stacks.WritingAssistant.GoldenEvalTest do
       assert results[:relevance].total == length(good_turns()) + 1
     end
   end
+
+  describe "the judge-based :faithfulness_judged dimension" do
+    test "judge: true scores :faithfulness_judged ONLY on turns that had grounding" do
+      MockJudgeClient.clear()
+      MockJudgeClient.put_response({:ok, "PASS"})
+
+      # good_turns(): faithfulness + verbatim turns carry chunks; the refusal turn
+      # has chunks: [] (nothing to be faithful to), so it is NOT scored.
+      results = GoldenEval.score(good_turns(), judge: true)
+      assert results[:faithfulness_judged] == %{total: 2, passed: 2}
+    end
+
+    test "a drift-beyond-sources answer the lexical check passes, the judge FAILs" do
+      MockJudgeClient.clear()
+
+      MockJudgeClient.put_response(
+        {:ok, "FAIL — the answer asserts more than the source supports."}
+      )
+
+      turn = %{
+        id: "g1",
+        dimension: :faithfulness,
+        prompt: "what does it say",
+        chunks: ["The review calls the book a study of debt."],
+        response:
+          "The review calls the book a study of debt that proves money began in Mesopotamia."
+      }
+
+      results = GoldenEval.score([turn], judge: true)
+      assert results[:faithfulness_judged] == %{total: 1, passed: 0}
+    end
+  end
 end
