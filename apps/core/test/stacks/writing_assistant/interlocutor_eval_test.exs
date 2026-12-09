@@ -39,10 +39,39 @@ defmodule Stacks.WritingAssistant.InterlocutorEvalTest do
     assert r.reaches == ["Heidegger being-in-the-world"]
   end
 
-  test "totals sum recall and precision across cases" do
-    r1 = %{recall: {2, 2}, precision: {3, 4}}
-    r2 = %{recall: {1, 3}, precision: {2, 2}}
+  test "totals sum recall, precision, and grounding recall across cases" do
+    r1 = %{recall: {2, 2}, precision: {3, 4}, grounding_recall: {1, 2}}
+    r2 = %{recall: {1, 3}, precision: {2, 2}, grounding_recall: {2, 3}}
 
-    assert InterlocutorEval.totals([r1, r2]) == %{recall: {3, 5}, precision: {5, 6}}
+    assert InterlocutorEval.totals([r1, r2]) ==
+             %{recall: {3, 5}, precision: {5, 6}, grounding_recall: {3, 5}}
+  end
+
+  test "grounding recall counts expected interlocutors that survive into public_sources" do
+    expected = [
+      %{name: "Zuboff", terms: ["zuboff", "surveillance capitalism"]},
+      %{name: "Scott", terms: ["scott", "legibility", "seeing like a state"]}
+    ]
+
+    public_sources = [
+      %{
+        title: "Surveillance capitalism - Wikipedia",
+        url: "https://en.wikipedia.org/wiki/Surveillance_capitalism",
+        snippet: "Zuboff coined the term."
+      }
+    ]
+
+    # Zuboff matches the title; Scott is nowhere in the sources → 1 of 2 survives.
+    assert InterlocutorEval.grounding_recall(expected, public_sources) == {1, 2}
+  end
+
+  test "grounding recall is 0 when no source names an expected interlocutor" do
+    expected = [%{name: "Scott", terms: ["scott", "legibility"]}]
+
+    public_sources = [
+      %{title: "Debt - Wikipedia", url: "https://en.wikipedia.org/wiki/Debt", snippet: ""}
+    ]
+
+    assert InterlocutorEval.grounding_recall(expected, public_sources) == {0, 1}
   end
 end

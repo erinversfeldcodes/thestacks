@@ -59,17 +59,50 @@ defmodule Stacks.WritingAssistant.InterlocutorEval do
     }
   end
 
-  @doc "Sum recall and precision across case results into `{recall, precision}` ratios."
-  @spec totals([case_result()]) :: %{
+  @doc """
+      GROUNDING recall: of the expected interlocutors, how many SURVIVE the filter into the
+      grounding (`public_sources`)? QUERY recall says the planner ASKED for an interlocutor;
+      grounding recall says the filter KEPT it — the number that actually reaches the answer.
+      The live drive showed these diverge (query 2/2, grounding 0/2 before the semantic filter),
+      which is the whole point of measuring both. Matched case-insensitively against each
+      source's title, url, and snippet.
+  """
+  @spec grounding_recall([expected()], [map()]) :: {non_neg_integer(), non_neg_integer()}
+  def grounding_recall(expected, public_sources) do
+    haystack =
+      Enum.map(public_sources, fn s ->
+        String.downcase(
+          "#{Map.get(s, :title, "")} #{Map.get(s, :url, "")} #{Map.get(s, :snippet, "")}"
+        )
+      end)
+
+    matched =
+      Enum.filter(expected, fn e ->
+        Enum.any?(e.terms, fn term ->
+          t = String.downcase(term)
+          Enum.any?(haystack, &String.contains?(&1, t))
+        end)
+      end)
+
+    {length(matched), length(expected)}
+  end
+
+  @doc "Sum recall, precision, and grounding-recall across case results into `{n, total}` ratios."
+  @spec totals([map()]) :: %{
           recall: {non_neg_integer(), non_neg_integer()},
-          precision: {non_neg_integer(), non_neg_integer()}
+          precision: {non_neg_integer(), non_neg_integer()},
+          grounding_recall: {non_neg_integer(), non_neg_integer()}
         }
   def totals(results) do
     sum = fn key ->
-      Enum.reduce(results, {0, 0}, fn r, {a, b} -> add(Map.fetch!(r, key), {a, b}) end)
+      Enum.reduce(results, {0, 0}, fn r, acc -> add(Map.get(r, key, {0, 0}), acc) end)
     end
 
-    %{recall: sum.(:recall), precision: sum.(:precision)}
+    %{
+      recall: sum.(:recall),
+      precision: sum.(:precision),
+      grounding_recall: sum.(:grounding_recall)
+    }
   end
 
   defp add({a, b}, {c, d}), do: {a + c, b + d}

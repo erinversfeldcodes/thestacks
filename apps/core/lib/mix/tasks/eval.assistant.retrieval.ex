@@ -32,7 +32,21 @@ defmodule Mix.Tasks.Eval.Assistant.Retrieval do
 
   defp score_case(case_) do
     queries = Assistant.plan_public_queries(Ecto.UUID.generate(), case_.draft, case_.prompt)
-    InterlocutorEval.score_case(case_, queries, &judge_engages?/2)
+    query_result = InterlocutorEval.score_case(case_, queries, &judge_engages?/2)
+    Map.put(query_result, :grounding_recall, grounding_recall(case_))
+  end
+
+  # Run the FULL pipeline (plan → search → fetch → semantic filter) and score which expected
+  # interlocutors SURVIVE into the grounding — the number that actually reaches the answer. The
+  # live drive showed query recall and grounding recall diverge (2/2 vs 0/2 before the semantic
+  # filter), so this is the metric that matters; query recall is the diagnostic beside it.
+  defp grounding_recall(case_) do
+    expected = Map.get(case_, :expected, [])
+
+    case Assistant.respond(Ecto.UUID.generate(), case_.prompt, draft: case_.draft) do
+      {:ok, result} -> InterlocutorEval.grounding_recall(expected, result.public_sources)
+      {:error, _reason} -> {0, length(expected)}
+    end
   end
 
   # PASS when the draft genuinely participates in the discourse the query targets.
@@ -78,6 +92,16 @@ defmodule Mix.Tasks.Eval.Assistant.Retrieval do
         System.get_env("LLM_MODEL", "Qwen/Qwen2.5-32B-Instruct")
       )
     end
+
+    # Grounding recall runs the full pipeline, which needs the embedder (for the semantic
+    # filter) and the public-search clients — wire them from env too.
+    if url = System.get_env("VISION_SERVICE_URL"),
+      do: Application.put_env(:core, :vision_service_url, url)
+
+    if url = System.get_env("SEARXNG_URL"), do: Application.put_env(:core, :searxng_url, url)
+
+    if key = System.get_env("BRAVE_SEARCH_API_KEY"),
+      do: Application.put_env(:core, :brave_search_api_key, key)
   end
 
   # Warm both GPUs up front with retry — the judge fails closed on a cold-start transport
@@ -117,20 +141,31 @@ defmodule Mix.Tasks.Eval.Assistant.Retrieval do
   end
 
   defp report(results) do
-    Mix.shell().info("\neval.assistant.retrieval — interlocutor recall + precision\n")
+    Mix.shell().info(
+      "\neval.assistant.retrieval — grounding recall (survives the filter) + query recall + precision\n"
+    )
 
     for r <- results do
       {rm, rt} = r.recall
+      {gm, gt} = r.grounding_recall
       {pp, pt} = r.precision
-      Mix.shell().info("  #{r.id}: recall #{rm}/#{rt}  precision #{pp}/#{pt}")
+
+      Mix.shell().info(
+        "  #{r.id}: grounding-recall #{gm}/#{gt}  query-recall #{rm}/#{rt}  precision #{pp}/#{pt}"
+      )
+
       Mix.shell().info("    queries: #{Enum.join(r.queries, " | ")}")
-      if r.missed != [], do: Mix.shell().info("    MISSED: #{Enum.join(r.missed, ", ")}")
+      if r.missed != [], do: Mix.shell().info("    MISSED (query): #{Enum.join(r.missed, ", ")}")
       if r.reaches != [], do: Mix.shell().info("    REACHES: #{Enum.join(r.reaches, " | ")}")
     end
 
     t = InterlocutorEval.totals(results)
     {rm, rt} = t.recall
+    {gm, gt} = t.grounding_recall
     {pp, pt} = t.precision
-    Mix.shell().info("\n  TOTAL: recall #{rm}/#{rt}  precision #{pp}/#{pt}")
+
+    Mix.shell().info(
+      "\n  TOTAL: grounding-recall #{gm}/#{gt}  query-recall #{rm}/#{rt}  precision #{pp}/#{pt}"
+    )
   end
 end
