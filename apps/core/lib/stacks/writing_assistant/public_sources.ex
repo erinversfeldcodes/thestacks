@@ -42,6 +42,12 @@ defmodule Stacks.WritingAssistant.PublicSources do
   @min_text_chars 200
   @max_text_chars 4_000
   @fetch_task_timeout 9_000
+  # Fetch at most this many sources at once. The public-arm queries for one draft often all
+  # resolve to the SAME host (several Wikipedia pages for the discourse's interlocutors), and a
+  # concurrent burst to one host is rate-limited/dropped — sequential fetches of the exact same
+  # URLs all succeed (148-280 KB each). A small cap trades a little latency for the interlocutor
+  # pages actually arriving instead of 2-of-4 silently dropping.
+  @fetch_concurrency 2
 
   @type source :: %{title: String.t(), url: String.t(), snippet: String.t(), text: String.t()}
 
@@ -232,7 +238,11 @@ defmodule Stacks.WritingAssistant.PublicSources do
 
   defp fetch_sources(results) do
     results
-    |> Task.async_stream(&fetch_one/1, timeout: @fetch_task_timeout, on_timeout: :kill_task)
+    |> Task.async_stream(&fetch_one/1,
+      timeout: @fetch_task_timeout,
+      on_timeout: :kill_task,
+      max_concurrency: @fetch_concurrency
+    )
     |> Enum.flat_map(fn
       {:ok, %{} = source} -> [source]
       _ -> []

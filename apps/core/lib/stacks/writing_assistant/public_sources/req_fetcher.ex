@@ -22,6 +22,12 @@ defmodule Stacks.WritingAssistant.PublicSources.ReqFetcher do
   @max_bytes 2_000_000
   @receive_timeout 6_000
 
+  # A descriptive User-Agent. Req's default library UA is rate-limited or blocked by Wikipedia
+  # and major publications under concurrent load — which silently dropped the interlocutor
+  # pages the planner found (Scott/Zuboff Wikipedia fetched 0-of-3 some runs). An honest,
+  # named bot UA (no fabricated contact) is what those sites ask automated clients for.
+  @user_agent "TheStacksWritingAssistant/1.0 (public-source grounding for a writing coach)"
+
   @impl true
   def fetch(url) do
     case Req.request(Req.new(req_options(url))) do
@@ -58,7 +64,8 @@ defmodule Stacks.WritingAssistant.PublicSources.ReqFetcher do
       redirect: false,
       max_retries: 0,
       decode_body: false,
-      receive_timeout: @receive_timeout
+      receive_timeout: @receive_timeout,
+      headers: [{"user-agent", @user_agent}]
     ] ++ transport()
   end
 
