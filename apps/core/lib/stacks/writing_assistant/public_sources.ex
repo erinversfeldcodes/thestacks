@@ -102,7 +102,32 @@ defmodule Stacks.WritingAssistant.PublicSources do
     query
     |> web_search()
     |> Enum.filter(&safe_url?(result_field(&1, :url)))
+    |> prefer_fetchable()
     |> Enum.take(@multi_fetch_top_k)
+  end
+
+  # Reorder one query's hits BEFORE the fetch cap so a clean, high-authority article (the
+  # Wikipedia page for the thinker/book) wins the slot over a lower hit, and drop URLs that
+  # extract badly. Brave reliably returns the interlocutor's Wikipedia page at rank 2-3, below
+  # a PDF (the book's full text, but `Floki.text` over a PDF is garbage) or a faculty/landing
+  # page; without this it never survives the interleave + 4-source cap, which is why a draft's
+  # real interlocutors (Scott, Zuboff) were asked for but never grounded on. Stable sort, so
+  # within a tier the search engine's own order holds.
+  defp prefer_fetchable(results) do
+    results
+    |> Enum.reject(&String.contains?(String.downcase(result_field(&1, :url)), ".pdf"))
+    |> Enum.sort_by(&authority_rank(result_field(&1, :url)))
+  end
+
+  defp authority_rank(url) do
+    u = String.downcase(url)
+
+    cond do
+      String.contains?(u, "wikipedia.org") -> 0
+      String.contains?(u, "plato.stanford.edu") -> 0
+      String.contains?(u, "britannica.com") -> 1
+      true -> 2
+    end
   end
 
   # Round-robin the per-query result lists: sort every hit by its RANK WITHIN its
