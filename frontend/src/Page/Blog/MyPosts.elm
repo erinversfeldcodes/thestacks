@@ -1,6 +1,7 @@
 module Page.Blog.MyPosts exposing
     ( Model
     , Msg
+    , OutMsg(..)
     , init
     , initWithEffect
     , update
@@ -16,6 +17,11 @@ across all authors. This page calls the owner-scoped branch
 owner skips the `published_at` filter and returns drafts too — the one surface
 from which a saved draft is reachable. A draft (`not post.published`) links to
 the editor; a published post links to its reader view.
+
+The owner-scoped read is authenticated, so it goes through `Effect.authed`: an
+expired session raises `SessionExpired` to `Main`, which runs the shared
+re-login flow every other authenticated page uses, rather than rendering the
+generic "Could not load your posts" error a dead session would otherwise show.
 
 -}
 
@@ -37,13 +43,24 @@ type alias Model =
 
     -- Whether we have a signed-in author to ask about. The route is auth-gated
     -- (`requiresAuth`), so in practice this is always True; the False branch is
-    -- an honest empty state rather than a request with no `user_id`.
+    -- an honest empty state rather than an authenticated request sent without a
+    -- credential.
     , signedIn : Bool
     }
 
 
 type Msg
     = PostsLoaded (Result Http.Error (List BlogPost))
+    | SessionExpiryDetected
+
+
+{-| Raised to `Main` when the owner-scoped read meets an expired session, so the
+shared re-login flow runs instead of a generic error — the same contract the
+other authenticated pages carry.
+-}
+type OutMsg
+    = NoOut
+    | SessionExpired
 
 
 init : Maybe Api.Credentials -> Maybe String -> ( Model, Cmd Msg )
@@ -55,20 +72,24 @@ init maybeToken currentUserId =
     ( model, Effect.perform effect )
 
 
-{-| `init`, with its request as data so a harness can answer it.
+{-| `init`, with its request as data so a harness can answer it — including
+handing it a 401 and watching it route to `SessionExpiryDetected`. The read is
+authenticated, so it needs both a token and the owner's id; without either the
+page shows its signed-out empty state rather than an unauthenticated request.
 -}
 initWithEffect : Maybe Api.Credentials -> Maybe String -> ( Model, Effect Msg )
 initWithEffect maybeToken currentUserId =
-    case currentUserId of
-        Just uid ->
+    case ( maybeToken, currentUserId ) of
+        ( Just token, Just uid ) ->
             ( { posts = Loading, signedIn = True }
-            , Effect.public (Api.authorPostsRequest uid)
-                maybeToken
-                Nothing
-                (Api.resolveJson authorPostsDecoder >> PostsLoaded)
+            , Effect.authed (Api.authorPostsRequest uid)
+                token
+                { onExpired = SessionExpiryDetected
+                , onResponse = Api.resolveJson authorPostsDecoder >> PostsLoaded
+                }
             )
 
-        Nothing ->
+        _ ->
             ( { posts = NotAsked, signedIn = False }, Effect.none )
 
 
@@ -77,11 +98,16 @@ authorPostsDecoder =
     Decode.field "posts" (Decode.list blogPostDecoder)
 
 
-update : Msg -> Model -> ( Model, Cmd Msg )
+update : Msg -> Model -> ( Model, Cmd Msg, OutMsg )
 update msg model =
     case msg of
         PostsLoaded result ->
-            ( { model | posts = fromResult result }, Cmd.none )
+            ( { model | posts = fromResult result }, Cmd.none, NoOut )
+
+        SessionExpiryDetected ->
+            -- No effect to perform; the session-expiry signal is carried out to
+            -- Main as the OutMsg, where the shared re-login flow runs.
+            ( model, Cmd.none, SessionExpired )
 
 
 fromResult : Result Http.Error (List BlogPost) -> RemoteData Http.Error (List BlogPost)

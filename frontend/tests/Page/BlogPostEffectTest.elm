@@ -19,6 +19,7 @@ import Api
 import Api.Url
 import Effect
 import Expect
+import Http
 import Page.Blog.Post as Post
 import Test exposing (Test, describe, test)
 import TestHelpers
@@ -71,6 +72,50 @@ submittingAComment maybeToken =
     effect
 
 
+withToken : Maybe Api.Credentials
+withToken =
+    Just (TestHelpers.creds "tok")
+
+
+{-| The effect of confirming a delete: RequestDeletePost opens the confirm,
+ConfirmDeletePost fires the DELETE.
+-}
+confirmingDelete : Maybe Api.Credentials -> Effect.Effect Post.Msg
+confirmingDelete maybeToken =
+    let
+        ( model, _ ) =
+            Post.initWithEffect "post-9" maybeToken Nothing "https://stacks.test"
+
+        ( requested, _, _ ) =
+            Post.updateWithEffect Post.RequestDeletePost model maybeToken
+
+        ( _, effect, _ ) =
+            Post.updateWithEffect Post.ConfirmDeletePost requested maybeToken
+    in
+    effect
+
+
+{-| The OutMsg once the server answers a confirmed delete — PostWasDeleted tells
+Main to leave the post; anything else keeps the reader on it.
+-}
+afterDelete : Result Http.Error () -> Post.OutMsg
+afterDelete result =
+    let
+        ( model, _ ) =
+            Post.initWithEffect "post-9" withToken Nothing "https://stacks.test"
+
+        ( requested, _, _ ) =
+            Post.updateWithEffect Post.RequestDeletePost model withToken
+
+        ( confirmed, _, _ ) =
+            Post.updateWithEffect Post.ConfirmDeletePost requested withToken
+
+        ( _, _, out ) =
+            Post.updateWithEffect (Post.PostDeleted result) confirmed withToken
+    in
+    out
+
+
 suite : Test
 suite =
     describe "Page.Blog.Post, read as data"
@@ -118,4 +163,33 @@ suite =
                 submittingAComment Nothing
                     |> plansIn
                     |> Expect.equal []
+
+        -- ⛔ A DESTRUCTIVE PLAN FROM `update`: confirming a delete sends exactly
+        -- one DELETE to this post. Before the test the whole confirm→delete flow
+        -- was unobserved.
+        , test "confirming a delete sends DELETE to that post" <|
+            \() ->
+                confirmingDelete withToken
+                    |> plansIn
+                    |> List.map (\spec -> ( spec.method, Api.Url.toString spec.url ))
+                    |> Expect.equal [ ( "DELETE", "/api/blog/posts/post-9" ) ]
+
+        -- ⚖️ A signed-out reader confirming a delete sends nothing, rather than a
+        -- destructive write the server can only refuse.
+        , test "a signed-out reader confirming a delete sends nothing" <|
+            \() ->
+                confirmingDelete Nothing
+                    |> plansIn
+                    |> Expect.equal []
+        , test "a successful delete tells Main to leave the post" <|
+            \() ->
+                afterDelete (Ok ())
+                    |> Expect.equal Post.PostWasDeleted
+
+        -- ⛔ ANTI-VACUITY for the case above: a failed delete must NOT signal a
+        -- leave, or the reader would be routed away from a post still there.
+        , test "a failed delete keeps the reader on the post" <|
+            \() ->
+                afterDelete (Err (Http.BadStatus 500))
+                    |> Expect.equal Post.NoOut
         ]

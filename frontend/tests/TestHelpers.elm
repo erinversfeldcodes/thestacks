@@ -3,6 +3,7 @@ module TestHelpers exposing
     , AuditLogTestModel
     , BookDetailTestModel
     , MetricsTestModel
+    , MyPostsTestModel
     , ProfileTestModel
     , ReadingPileTestModel
     , UploadTestModel
@@ -20,6 +21,7 @@ module TestHelpers exposing
     , loginProgramFrom
     , loginProgramWith
     , metricsProgram
+    , myPostsProgram
     , namedPlacement
     , placementWithPages
     , profileProgram
@@ -73,6 +75,7 @@ import Html
 import Http
 import Json.Encode as Encode
 import Navigation.Route exposing (Route)
+import Page.Blog.MyPosts as MyPosts
 import Page.BookDetail as BookDetail
 import Page.Bookshelf as Bookshelf
 import Page.Bookshelf.ReadingPile as ReadingPile
@@ -1384,6 +1387,41 @@ auditLogProgram maybeToken =
                 in
                 ( { page = newPage, lastOut = out }, SimulatedEffect.Cmd.none )
         , view = \model -> AuditLog.view model.page
+        }
+        |> ProgramTest.withSimulatedEffects identity
+
+
+type alias MyPostsTestModel =
+    { page : MyPosts.Model
+    , lastOut : MyPosts.OutMsg
+    }
+
+
+{-| Harness for the author's-own-posts page: the owner read is authenticated, so
+this exists to hand the page a 401 and watch it route to `SessionExpired` rather
+than render a generic load error.
+-}
+myPostsProgram :
+    Maybe Api.Credentials
+    -> Maybe String
+    -> ProgramDefinition () MyPostsTestModel MyPosts.Msg (SimulatedEffect MyPosts.Msg)
+myPostsProgram maybeToken currentUserId =
+    ProgramTest.createElement
+        { init =
+            \() ->
+                let
+                    ( model, effect ) =
+                        MyPosts.initWithEffect maybeToken currentUserId
+                in
+                ( { page = model, lastOut = MyPosts.NoOut }, simulateEffect effect )
+        , update =
+            \msg model ->
+                let
+                    ( newPage, _, out ) =
+                        MyPosts.update msg model.page
+                in
+                ( { page = newPage, lastOut = out }, SimulatedEffect.Cmd.none )
+        , view = \model -> MyPosts.view model.page
         }
         |> ProgramTest.withSimulatedEffects identity
 

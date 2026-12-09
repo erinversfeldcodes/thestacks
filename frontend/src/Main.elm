@@ -2873,12 +2873,17 @@ update msg model =
             case model.page of
                 PageBlogMine subModel ->
                     let
-                        ( newSubModel, subCmd ) =
+                        ( newSubModel, subCmd, out ) =
                             BlogMyPosts.update subMsg subModel
                     in
-                    ( { model | page = PageBlogMine newSubModel }
-                    , Cmd.map BlogMineMsg subCmd
-                    )
+                    case out of
+                        BlogMyPosts.NoOut ->
+                            ( { model | page = PageBlogMine newSubModel }
+                            , Cmd.map BlogMineMsg subCmd
+                            )
+
+                        BlogMyPosts.SessionExpired ->
+                            handleSessionExpiry model
 
                 _ ->
                     ( model, Cmd.none )
