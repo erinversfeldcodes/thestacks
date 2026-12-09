@@ -1,6 +1,6 @@
 defmodule Stacks.WritingAssistant.InterlocutorEval do
   @moduledoc """
-      Scores the §4c public-query planner (Issue #663): does it target the DISCOURSE a draft
+      Scores the §4c public-query planner: does it target the DISCOURSE a draft
       participates in — the works it names AND the thinkers/concepts it echoes?
 
       Two numbers per case, deliberately separate because they pull in opposite directions:

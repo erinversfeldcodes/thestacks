@@ -49,6 +49,9 @@ done
 # 100 → 101 / 90 → 91 on 2026-12-05: POST /api/blog/assistant/warmup — the blog
 # editor's dialogue warm-up — is a new state-changing, CSRF-in-scope route (same
 # authenticated+consent pipeline as chat/nudge), so both totals rise by one.
+# 99 → 100 / 89 → 90 earlier in 2026-12: DELETE /api/writing-assistant/sessions/:id,
+# the author's session-management delete, on that same authenticated+consent pipeline,
+# the other +1 each; the full move across the range is 99 → 101 / 89 → 91 (two routes).
 EXPECTED_STATE_CHANGING=101
 EXPECTED_PARTNER=4
 EXPECTED_TEST_HELPERS=6

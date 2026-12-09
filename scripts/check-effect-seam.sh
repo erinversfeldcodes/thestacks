@@ -37,6 +37,9 @@ MAX_SEAMLESS=26
 # an aliased import, a rename, a deletion — shrinks the population; sites that
 # grow inside an already-seamed module raise the site count. Both would
 # otherwise look like progress, or like nothing at all.
+# 42 → 45 on 2026-12-03: three new authoring page modules (Blog/MyPosts,
+# Settings/WritingAssistant, Settings/Corpus) enter the effect-seam corpus. Their
+# landing is a conserved move; recorded here so the population bump is on the ledger.
 EXPECTED_POPULATION=45
 # ⚖️ 90 → 91 on 2026-11-19: making onboarding server-authoritative, the
 # dismissal path records every step through `Effect.perform` in
@@ -51,7 +54,7 @@ EXPECTED_POPULATION=45
 # ⚖️ 93 → 94 on 2026-12-02: the blog editor's per-turn writing-assistant feedback
 # (thumbs up/down) POSTs through `Effect.perform` — one genuine new authenticated-
 # write site, same shape as the nudge bump above.
-# ⚖️ 94 → 99 on 2026-12-03: the three wave-23 writing-assistant management pages
+# ⚖️ 94 → 99 on 2026-12-03: three new writing-authoring management pages
 # (Blog/MyPosts, Settings/WritingAssistant, Settings/Corpus) landed and were then
 # converted onto the effect seam — their authenticated reads/writes now sit in
 # thin `init`/`update` wrappers rather than performing in place, so these are

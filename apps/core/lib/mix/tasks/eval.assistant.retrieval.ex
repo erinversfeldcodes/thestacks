@@ -1,5 +1,5 @@
 defmodule Mix.Tasks.Eval.Assistant.Retrieval do
-  @shortdoc "Scores the public-query planner for interlocutor recall + precision (Issue #663)"
+  @shortdoc "Scores the public-query planner for interlocutor recall + precision"
 
   @moduledoc """
       Runs the writing assistant's §4c public-query planner over the interlocutor golden set

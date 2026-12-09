@@ -1,4 +1,4 @@
-# Golden set for the interlocutor-recall eval (Issue #663). Each case is a draft that
+# Golden set for the interlocutor-recall eval. Each case is a draft that
 # participates in an intellectual discourse WITHOUT necessarily naming the works/thinkers.
 # `expected` lists the interlocutors a good research arm should surface; `terms` are the
 # case-insensitive strings that count as "the planner targeted this interlocutor".
