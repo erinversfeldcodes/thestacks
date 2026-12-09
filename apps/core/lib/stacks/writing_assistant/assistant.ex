@@ -419,7 +419,87 @@ defmodule Stacks.WritingAssistant.Assistant do
   # capitalisation is not a usable signal. Degrades to the unfiltered head when no
   # source names a subject, so a turn is never stranded. The draft never leaves the
   # node; this reads it locally, as the frame does.
+  # Minimum cosine to the draft for a fetched public source to count as on-subject. The
+  # semantic equivalent of "no source names a subject"; tune against the retrieval eval.
+  @public_subject_floor 0.4
+
   defp balance_on_subject(sources, draft, queries) do
+    # Semantic ranking needs REAL embeddings; the test env's mock embedder returns meaningless
+    # vectors, so it is disabled there (config) and the deterministic lexical filter is what
+    # the integration tests exercise. The semantic ranking itself is unit-tested via
+    # `rank_by_cosine/3`, and validated live by the retrieval eval + a drive.
+    if Application.get_env(:core, :assistant_semantic_filter, true) do
+      case semantic_rank(sources, draft) do
+        {:ok, ranked} -> ranked
+        :error -> lexical_filter(sources, draft, queries)
+      end
+    else
+      lexical_filter(sources, draft, queries)
+    end
+  end
+
+  # Rank fetched public sources by SEMANTIC similarity to the draft, so an interlocutor the
+  # draft ECHOES (a Seeing Like a State page for a draft about being made "legible") survives
+  # even though it shares no literal term with the draft — exactly the case `subject_anchors`
+  # is blind to. Draft and sources are embedded together in ONE batched /embed call, LOCALLY
+  # (the draft never leaves). Falls back to the lexical filter when embedding is unavailable
+  # (a vision outage, or the test env with no /embed URL), so a turn is never stranded.
+  defp semantic_rank(_sources, nil), do: :error
+
+  defp semantic_rank(sources, draft) do
+    case embed_texts([draft | Enum.map(sources, &source_embed_text/1)]) do
+      {:ok, [draft_vec | source_vecs]} when length(source_vecs) == length(sources) ->
+        {:ok, rank_by_cosine(sources, draft_vec, source_vecs)}
+
+      _ ->
+        :error
+    end
+  end
+
+  @doc false
+  # Pure: order sources by cosine to the draft, drop those below the on-subject floor, keep the
+  # top k. An empty result (nothing clears the floor) is an honest ungrounded turn.
+  def rank_by_cosine(sources, draft_vec, source_vecs) do
+    sources
+    |> Enum.zip(source_vecs)
+    |> Enum.map(fn {source, vec} -> {source, cosine(draft_vec, vec)} end)
+    |> Enum.filter(fn {_source, sim} -> sim >= @public_subject_floor end)
+    |> Enum.sort_by(fn {_source, sim} -> sim end, :desc)
+    |> Enum.take(@public_ground_top_k)
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  defp embed_texts(texts) do
+    case Client.call_vision("embed", %{texts: texts, model: @model}) do
+      {:ok, %{"vectors" => vecs}} when is_list(vecs) ->
+        {:ok, Enum.map(vecs, fn %{"values" => v} -> v end)}
+
+      _ ->
+        :error
+    end
+  rescue
+    _ -> :error
+  end
+
+  defp source_embed_text(source), do: String.slice("#{source.title} — #{source.text}", 0, 1500)
+
+  defp cosine(a, b) do
+    {dot, na, nb} =
+      a
+      |> Enum.zip(b)
+      |> Enum.reduce({0.0, 0.0, 0.0}, fn {x, y}, {d, sa, sb} ->
+        {d + x * y, sa + x * x, sb + y * y}
+      end)
+
+    denom = :math.sqrt(na) * :math.sqrt(nb)
+    if denom == 0.0, do: 0.0, else: dot / denom
+  end
+
+  # The lexical fallback (the former on-subject filter): keep sources that literally name one
+  # of the draft's distinctive subjects, balanced across subjects. Blind to a draft that
+  # ECHOES an interlocutor without naming it, which is why it is now only the embed-unavailable
+  # fallback behind `semantic_rank/2`.
+  defp lexical_filter(sources, draft, queries) do
     case subject_anchors(draft, queries) do
       [] ->
         Enum.take(sources, @public_ground_top_k)

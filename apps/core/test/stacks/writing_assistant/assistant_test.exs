@@ -534,6 +534,25 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     end
   end
 
+  describe "semantic ranking of public sources" do
+    test "orders sources by cosine to the draft and drops those below the floor" do
+      draft_vec = [1.0, 0.0]
+
+      sources = [
+        %{title: "orthogonal"},
+        %{title: "aligned"},
+        %{title: "near"}
+      ]
+
+      # cosines to [1,0]: orthogonal 0.0 (< 0.4 floor → dropped), aligned 1.0, near 0.8
+      source_vecs = [[0.0, 1.0], [1.0, 0.0], [0.8, 0.6]]
+
+      ranked = Assistant.rank_by_cosine(sources, draft_vec, source_vecs)
+
+      assert Enum.map(ranked, & &1.title) == ["aligned", "near"]
+    end
+  end
+
   describe "the verbatim gate retries once before abstaining" do
     test "a block on the first draw is retried, and a clean paraphrase is served (no abstain)" do
       user = insert(:user)

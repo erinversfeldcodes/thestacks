@@ -133,3 +133,8 @@ config :core, :sse_max_timeout_ms, 500
 config :logger, level: :warning
 
 config :core, :lazy_price_refresh, false
+
+# Semantic public-source ranking needs real embeddings; the mock embedder returns meaningless
+# vectors, so disable it here and let the deterministic lexical filter run (the semantic
+# ranking is unit-tested directly via Assistant.rank_by_cosine/3).
+config :core, :assistant_semantic_filter, false
