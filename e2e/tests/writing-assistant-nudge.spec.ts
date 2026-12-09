@@ -1,6 +1,13 @@
 import { test, expect } from "./fixtures";
 import { mintSession, injectSession, apiCallFromPage } from "./helpers";
 
+test.beforeEach(() => {
+  test.skip(
+    !!process.env.SKIP_VISION,
+    "Modal vision disabled to save credit (SKIP_VISION); this spec drives a live dialogue model. Re-enable by unsetting SKIP_VISION."
+  );
+});
+
 /**
  * Drives the proactive Socratic nudge: saving a draft is "a natural pause" that
  * fires one nudge (Editor fires `nudgeRequest` on save), generated through the
@@ -41,14 +48,24 @@ test("saving a draft surfaces a proactive nudge from the dialogue model", async 
     );
   await page.getByRole("button", { name: "Save Draft" }).click();
 
-  // The save fires a proactive nudge; it renders as an assistant turn. Generous
-  // wait: the scale-to-zero dialogue model may be cold on the first turn.
+  // The first save creates the post and switches to Edit mode (the chat input
+  // goes live). The proactive nudge fires only on a save made in Edit mode, so a
+  // second save is what triggers it.
+  const input = page.locator(".writing-assistant__input");
+  await expect(input).toBeVisible({ timeout: 30000 });
+  // The save button's label is state-dependent (it reads "Draft saved!" after the
+  // first save), so match it label-agnostically for the Edit-mode second save.
+  await page.getByRole("button", { name: /Draft saved|Save Draft/ }).click();
+
+  // The nudge renders as an assistant turn. Generous wait for a cold restore.
   const response = page.locator(".writing-assistant__response").first();
   await expect(response).toBeVisible({ timeout: 320000 });
   await expect(response).not.toContainText("I couldn't answer that just now");
   const nudge = (await response.innerText()).trim();
   expect(nudge.length, "the nudge is a real, non-trivial prompt").toBeGreaterThan(10);
 
-  // It was proactive: no user turn preceded it (I never sent a chat message).
-  await expect(page.locator(".writing-assistant__bubble--user")).toHaveCount(0);
+  // It was proactive: the turn carries the nudge's own "Reflecting on your draft"
+  // prompt — not a message I typed (I never sent a chat) — which identifies it as
+  // the save-triggered nudge rather than a chat reply.
+  await expect(page.getByText("Reflecting on your draft")).toBeVisible();
 });

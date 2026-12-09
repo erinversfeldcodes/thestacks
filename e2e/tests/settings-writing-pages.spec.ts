@@ -2,12 +2,15 @@ import { test, expect } from "./fixtures";
 import { mintSession, injectSession, apiCallFromPage } from "./helpers";
 
 /**
- * Verifies the three writing-assistant MANAGEMENT surfaces are wired, reachable,
+ * Verifies two of the writing-assistant MANAGEMENT surfaces are wired, reachable,
  * and render the correct state — the half that was only compile-checked when the
  * pages were built:
  *
  *   - /settings/writing-assistant — the author's session list
  *   - /settings/writing-corpus — import + per-chunk annotation, consent-gated
+ *
+ * (The third authoring surface, Your Posts / Blog.Mine, is covered by
+ * author-content-lifecycle.spec.ts.)
  *
  * The data-flow underneath (list/delete a session; import + annotate a chunk) is
  * covered by backend tests (sessions_test 4/0; corpus_test 7/0 incl. the

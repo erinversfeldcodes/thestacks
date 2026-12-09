@@ -1,6 +1,13 @@
 import { test, expect } from "./fixtures";
 import { mintSession, injectSession, apiCallFromPage } from "./helpers";
 
+test.beforeEach(() => {
+  test.skip(
+    !!process.env.SKIP_VISION,
+    "Modal vision disabled to save credit (SKIP_VISION); this spec drives a live dialogue model. Re-enable by unsetting SKIP_VISION."
+  );
+});
+
 /**
  * Proves the assistant READS THE AUTHOR'S DRAFT — the property the dialogue spec
  * next door does NOT check, and the one that was broken in production.

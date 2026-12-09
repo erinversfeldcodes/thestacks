@@ -1,6 +1,13 @@
 import { test, expect } from "./fixtures";
 import { mintSession, injectSession, apiCallFromPage } from "./helpers";
 
+test.beforeEach(() => {
+  test.skip(
+    !!process.env.SKIP_VISION,
+    "Modal vision disabled to save credit (SKIP_VISION); this spec drives a live dialogue model. Re-enable by unsetting SKIP_VISION."
+  );
+});
+
 /**
  * Drives a REAL dialogue turn end to end: a successful answer (not the error
  * fallback), the grounding badge that accompanies it, and the per-turn feedback

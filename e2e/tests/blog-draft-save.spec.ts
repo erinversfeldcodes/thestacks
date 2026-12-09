@@ -70,6 +70,6 @@ test("an untitled draft saves, refuses to publish with guidance, then publishes 
     page.getByText("Add a title and some text before publishing."),
   ).toHaveCount(0, { timeout: 15000 });
   await expect(
-    page.getByRole("button", { name: /Published!|Publish/ }),
+    page.getByRole("button", { name: /Published!/ }),
   ).toBeVisible();
 });
