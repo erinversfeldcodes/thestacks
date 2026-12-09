@@ -481,7 +481,12 @@ defmodule Stacks.WritingAssistant.Assistant do
   # their length, so a "query" cannot be a draft sentence). Any planning failure —
   # a transport error, a warming backend, or over budget — degrades to the bare
   # prompt as a single query, so planning never raises and never blocks the turn.
-  defp plan_public_queries(user_id, draft, prompt) do
+  @doc false
+  # Public test/eval seam: the public-search queries the planner derives from the draft's
+  # discourse — the works it NAMES plus the thinkers/concepts it ECHOES. Used internally by
+  # the §4c public arm in `ground/5`; exposed so the interlocutor-recall eval and tests can
+  # assert WHICH discourse the planner targets without the full search/fetch loop.
+  def plan_public_queries(user_id, draft, prompt) do
     case dialogue_client().complete(query_plan_frame(draft, prompt),
            model: dialogue_model(),
            user_id: user_id
@@ -498,14 +503,19 @@ defmodule Stacks.WritingAssistant.Assistant do
   end
 
   defp query_plan_frame(draft, prompt) do
-    "Plan web searches to ground a writing coach's answer in public commentary. " <>
-      "Output SHORT search queries, ONE PER LINE, with no numbering or quotes. " <>
-      "Decompose by distinct subject — one query per book or author NAMED in the draft, " <>
-      "and NAME that specific book or author in the query; never a bare topic word such as " <>
-      "capitalism or history on its own, which pulls in unrelated pages. Never " <>
-      "one blended query. Each query is a short topical phrase like \"Graeber Debt " <>
-      "themes\", never a sentence copied from the draft. At most #{@max_public_queries} " <>
-      "queries.\n\n" <> draft_block(draft) <> "Question: " <> prompt <> "\n\nQueries:\n"
+    "Plan web searches to ground a writing coach's answer in the DISCOURSE the author's " <>
+      "draft is part of. Identify BOTH (a) any book or author the draft NAMES, and (b) the " <>
+      "key concepts, claims, and the thinkers or works the draft ECHOES even without naming " <>
+      "them — the intellectual conversation it is joining. For example, a draft about making " <>
+      "people 'legible' to power is in conversation with James C. Scott's Seeing Like a " <>
+      "State; a draft about data extraction and behavioural prediction is in conversation " <>
+      "with Shoshana Zuboff's surveillance capitalism. Output SHORT search queries, ONE PER " <>
+      "LINE, no numbering or quotes. Each query names a specific work, thinker, or " <>
+      "concept-in-its-discourse — like 'Graeber Debt themes', 'James C Scott legibility', " <>
+      "'Zuboff surveillance capitalism' — never a bare generic word such as capitalism or " <>
+      "history on its own, and never a sentence copied from the draft. At most " <>
+      "#{@max_public_queries} queries.\n\n" <>
+      draft_block(draft) <> "Question: " <> prompt <> "\n\nQueries:\n"
   end
 
   # One query per line; strip bullets/numbering/quotes, drop blanks, and drop
