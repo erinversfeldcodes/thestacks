@@ -163,17 +163,3 @@ def health() -> dict[str, str]:
     writing. Unauthenticated and content-free, mirroring the vision sidecar's
     `/health` the core already probes."""
     return {"status": "ok", "service": "dialogue"}
-
-
-@app.get("/diag")
-def diag() -> dict[str, object]:
-    """TEMP diagnostic: what the web container actually sees at runtime. No
-    secret VALUES are returned — only whether the Modal creds are present and
-    which app name from_name will resolve."""
-    import os
-
-    return {
-        "dialogue_app_name": os.environ.get("DIALOGUE_APP_NAME"),
-        "modal_token_id_set": bool(os.environ.get("MODAL_TOKEN_ID")),
-        "modal_token_secret_set": bool(os.environ.get("MODAL_TOKEN_SECRET")),
-    }
