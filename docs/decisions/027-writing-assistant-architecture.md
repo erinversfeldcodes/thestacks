@@ -40,10 +40,12 @@ and lists the preconditions that must exist before a reader sees a generated wor
    source at query time, with embed-vs-display boundary drift; (b) span provenance
    (`chunk_index`/offsets) for honest citations; (c) a `model` column, so a re-embed is a
    coexisting backfill rather than a destructive one (the model-identity lesson, already
-   encoded in the visual-embeddings spec); (d) an FTS side for §7's hybrid RRF (the
-   `op.books` tsvector pattern). All additive, all on an already-cascading personal table,
-   all under the gdpr-review lens (a content column makes export summarise it) — together
-   they are migration-path item 0.
+   encoded in the visual-embeddings spec). (A fourth refinement sketched here — an FTS
+   side for a §7 hybrid RRF, on the `op.books` tsvector pattern — was DROPPED by §4b.2's
+   at-rest ruling: a tsvector index is the corpus transcribed, so retrieval shipped
+   vector-only and no FTS side was built.) Items (a)–(c) are additive, all on an
+   already-cascading personal table, all under the gdpr-review lens (a content column makes
+   export summarise it) — together they are migration-path item 0.
 4. **The eval bar rose (§12).** The rubric stands, but promotion follows the W7e/eval
    culture as practised this campaign: a RECORDED golden-set baseline, per-dimension (never
    blended), a gate that demonstrably reds on a planted violation, and faithfulness judged
@@ -101,7 +103,7 @@ annotates it, and the assistant grounds in it like anything else.
   (the `retrieval_log.query` exclusion pattern governs).
 - **One pipeline for published and imported alike:** extraction (on the Python CPU front
   door — the PDF/ePub libraries live there naturally) → chunking per §6 → the item-0
-  substrate (chunk text, span provenance, model stamp) → hybrid retrieval. `source_type`
+  substrate (chunk text, span provenance, model stamp) → vector-only kNN retrieval (§4b.2). `source_type`
   distinguishes; nothing else forks.
 - **Annotation is first-class, not an afterthought:** per-work and per-chunk annotations
   (topic tags, exemplar quality, DO-NOT-RETRIEVE redaction, notes) stored as structured
@@ -290,6 +292,9 @@ safe the §4b way, not by exception to it:
 | Faithfulness measurement | US-12.3.4 | spec |
 | Verbatim-overlap gate (§4b.1) | the guardrails child | spec — planted-verbatim red required |
 | Corpus threat model + at-rest posture (§4b.2) | `reports/Protecting a private writing corpus.md` → #593's schema work | research SETTLED 2026-11-20: encrypted-vectors + in-app kNN, no FTS, crypto-shred erasure |
+| Public-arm copyright gate (§4c) | the guardrails child | the never-verbatim gate pointed outward — `OutputGate.verbatim/3` over the fetched public text; planted-verbatim red required before a reader sees a public-grounded turn |
+| Public-arm SSRF + injection guards (§4c) | the guardrails child | `PublicSources.safe_url?/1` rejects non-`http(s)` and private/loopback/link-local/CGNAT/metadata hosts before any fetch; extraction is `Floki.text` over the parsed doc, so scripts/markup are dropped and source prose is framed as quotation, never instructions |
+| Public-arm faithfulness (§4c) | US-12.3.4 | `OutputGate.faithfulness/2` extends to check a public-grounded turn's claims against the cited PUBLIC snippets, not only §4a's chunks |
 | Consent gating | ADR 017 / `ConsentCheck` | DELIVERED |
 | Retrieval substrate | serving story | DELIVERED (embeddings producer is part of the build) |
 
@@ -301,13 +306,17 @@ safe the §4b way, not by exception to it:
   on a planted unfaithful output (the planted run quoted in the implementing issue's DoD).
 - The gate lives beside `mix eval.vision` / `mix eval.cascade` as `mix eval.assistant`,
   sandboxed the same way, refusal semantics shared (INCOMPLETE is never a verdict).
+- The §4c public arm extends the same rule outward: faithfulness is checked against the
+  cited PUBLIC snippets (not only §4a's retrieved spans), the gate reds on a planted
+  unfaithful public-grounded output, and the copyright gate (`OutputGate.verbatim/3` over
+  the fetched source text) reds on planted verbatim from a public source.
 
 ## 7. Migration path
 
 §13's issue breakdown re-scoped by the amendments: (0) the four schema refinements above +
 `op.prompt_templates` + the imported-works and annotation tables (§4a), as one gdpr-reviewed
 migration change; (1) embeddings producer on the existing substrate + backfill (model-stamped
-per refinement c); (1a) ingestion + annotation tooling (§4a; filed as its own issue); (2) retrieval + hybrid search (§5–§7 unchanged); (3) the budget
+per refinement c); (1a) ingestion + annotation tooling (§4a; filed as its own issue); (2) retrieval — vector-only in-app kNN (§4b.2), not the hybrid/RRF search originally sketched; (3) the budget
 precondition (US-12.3.1); (4) `mix eval.assistant` + golden set; (5) the editor panel +
 SSE streaming (riding the upload stream's ack-first pattern); (6) guardrails/observability
 per their stories. Each lands as its own scoped issue at build time; none starts before
