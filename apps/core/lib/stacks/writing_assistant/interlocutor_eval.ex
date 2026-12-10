@@ -87,6 +87,27 @@ defmodule Stacks.WritingAssistant.InterlocutorEval do
     {length(matched), length(expected)}
   end
 
+  @doc """
+      GROUNDING precision: of the sources that survived the filter into the grounding, how many
+      are an expected interlocutor vs an over-reach the filter let through? The counterweight to
+      grounding recall — a tuning pass improves precision only if it HOLDS recall.
+  """
+  @spec grounding_precision([expected()], [map()]) :: {non_neg_integer(), non_neg_integer()}
+  def grounding_precision(expected, public_sources) do
+    {Enum.count(public_sources, &source_on_subject?(&1, expected)), length(public_sources)}
+  end
+
+  defp source_on_subject?(source, expected) do
+    hay =
+      String.downcase(
+        "#{Map.get(source, :title, "")} #{Map.get(source, :url, "")} #{Map.get(source, :snippet, "")}"
+      )
+
+    expected
+    |> Enum.flat_map(& &1.terms)
+    |> Enum.any?(fn term -> String.contains?(hay, String.downcase(term)) end)
+  end
+
   @doc "Sum recall, precision, and grounding-recall across case results into `{n, total}` ratios."
   @spec totals([map()]) :: %{
           recall: {non_neg_integer(), non_neg_integer()},

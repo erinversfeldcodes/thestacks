@@ -33,19 +33,28 @@ defmodule Mix.Tasks.Eval.Assistant.Retrieval do
   defp score_case(case_) do
     queries = Assistant.plan_public_queries(Ecto.UUID.generate(), case_.draft, case_.prompt)
     query_result = InterlocutorEval.score_case(case_, queries, &judge_engages?/2)
-    Map.put(query_result, :grounding_recall, grounding_recall(case_))
+    Map.merge(query_result, grounding(case_))
   end
 
   # Run the FULL pipeline (plan → search → fetch → semantic filter) and score which expected
   # interlocutors SURVIVE into the grounding — the number that actually reaches the answer. The
   # live drive showed query recall and grounding recall diverge (2/2 vs 0/2 before the semantic
   # filter), so this is the metric that matters; query recall is the diagnostic beside it.
-  defp grounding_recall(case_) do
+  defp grounding(case_) do
     expected = Map.get(case_, :expected, [])
 
     case Assistant.respond(Ecto.UUID.generate(), case_.prompt, draft: case_.draft) do
-      {:ok, result} -> InterlocutorEval.grounding_recall(expected, result.public_sources)
-      {:error, _reason} -> {0, length(expected)}
+      {:ok, result} ->
+        sources = result.public_sources
+
+        %{
+          grounding_recall: InterlocutorEval.grounding_recall(expected, sources),
+          grounding_precision: InterlocutorEval.grounding_precision(expected, sources),
+          grounded: Enum.map(sources, &Map.get(&1, :title, "?"))
+        }
+
+      {:error, _reason} ->
+        %{grounding_recall: {0, length(expected)}, grounding_precision: {0, 0}, grounded: []}
     end
   end
 
@@ -148,12 +157,14 @@ defmodule Mix.Tasks.Eval.Assistant.Retrieval do
     for r <- results do
       {rm, rt} = r.recall
       {gm, gt} = r.grounding_recall
+      {gpm, gpt} = r.grounding_precision
       {pp, pt} = r.precision
 
       Mix.shell().info(
-        "  #{r.id}: grounding-recall #{gm}/#{gt}  query-recall #{rm}/#{rt}  precision #{pp}/#{pt}"
+        "  #{r.id}: grounding-recall #{gm}/#{gt}  grounding-prec #{gpm}/#{gpt}  query-recall #{rm}/#{rt}  query-prec #{pp}/#{pt}"
       )
 
+      Mix.shell().info("    GROUNDED: #{Enum.join(r.grounded, " | ")}")
       Mix.shell().info("    queries: #{Enum.join(r.queries, " | ")}")
       if r.missed != [], do: Mix.shell().info("    MISSED (query): #{Enum.join(r.missed, ", ")}")
       if r.reaches != [], do: Mix.shell().info("    REACHES: #{Enum.join(r.reaches, " | ")}")
@@ -164,8 +175,14 @@ defmodule Mix.Tasks.Eval.Assistant.Retrieval do
     {gm, gt} = t.grounding_recall
     {pp, pt} = t.precision
 
+    {gpm, gpt} =
+      Enum.reduce(results, {0, 0}, fn r, {a, b} ->
+        {x, y} = r.grounding_precision
+        {a + x, b + y}
+      end)
+
     Mix.shell().info(
-      "\n  TOTAL: grounding-recall #{gm}/#{gt}  query-recall #{rm}/#{rt}  precision #{pp}/#{pt}"
+      "\n  TOTAL: grounding-recall #{gm}/#{gt}  grounding-prec #{gpm}/#{gpt}  query-recall #{rm}/#{rt}  query-prec #{pp}/#{pt}"
     )
   end
 end
