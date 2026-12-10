@@ -168,11 +168,16 @@ defmodule StacksWeb.BlogAssistantController do
     conn
   end
 
-  # One active session per author; its topic records which post the exchange was
-  # opened from. The schema carries no turn text, so no corpus text is persisted
-  # here — the turns live only in the stream.
+  # Get-or-create the author's active session; its topic records which post the
+  # exchange was opened from. The schema carries no turn text, so no corpus text
+  # is persisted here — the turns live only in the stream.
+  #
+  # Reads through `Feedback.active_session/1`, the single duplicate-tolerant
+  # reader: "one active session per author" is not DB-enforced, so a concurrent
+  # open (two tabs, a double-submit) can leave two rows and a bare `get_by/2`
+  # would raise `Ecto.MultipleResultsError`; it takes the most recently started.
   defp ensure_session(user_id, post_id) do
-    case Repo.get_by(Session, user_id: user_id, status: "active") do
+    case Feedback.active_session(user_id) do
       nil ->
         Repo.insert!(%Session{
           user_id: user_id,

@@ -69,4 +69,28 @@ defmodule Stacks.WritingAssistant.FeedbackTest do
     assert Feedback.ratings() == ["up", "down"]
     refute Repo.get_by(TurnFeedback, rating: "sideways")
   end
+
+  test "active_session/1 returns the most recently started when two are active (a bare get_by would raise)" do
+    user = insert(:user)
+
+    _older =
+      insert(:blog_assistant_session,
+        user: user,
+        status: "active",
+        started_at: ~U[2026-01-01 00:00:00Z]
+      )
+
+    newer =
+      insert(:blog_assistant_session,
+        user: user,
+        status: "active",
+        started_at: ~U[2026-06-01 00:00:00Z]
+      )
+
+    assert Feedback.active_session(user.id).id == newer.id
+  end
+
+  test "active_session/1 returns nil when the author has no active session" do
+    assert Feedback.active_session(insert(:user).id) == nil
+  end
 end

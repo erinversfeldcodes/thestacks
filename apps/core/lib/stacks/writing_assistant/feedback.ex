@@ -75,7 +75,14 @@ defmodule Stacks.WritingAssistant.Feedback do
 
   defp emit_feedback_metric(other), do: other
 
-  defp active_session(user_id) do
+  @doc """
+      The author's most recently started active writing-assistant session, or
+      `nil`. The single duplicate-tolerant reader of the "one active session per
+      author" invariant (not DB-enforced): shared by feedback attachment and the
+      chat seam's get-or-create so both defend against it identically.
+  """
+  @spec active_session(binary()) :: Session.t() | nil
+  def active_session(user_id) do
     # Tolerate a duplicate active session: the "one active session per author"
     # invariant is not yet DB-enforced, so a concurrent get-or-create (two tabs,
     # a double-submit) can leave two rows, and `get_by/2` would then raise
