@@ -166,7 +166,7 @@ test.describe("Settings — Privacy & Consent", () => {
     await expect(toggle).toBeEnabled();
 
     const offCopy = page.getByText(
-      "Your published posts are not sent to an AI model, so books you mention won't be linked automatically."
+      "Both AI writing features stay off: your published posts are not sent to an AI model to link books, and the in-editor writing coach is unavailable."
     );
 
     const waConsentPost = () =>

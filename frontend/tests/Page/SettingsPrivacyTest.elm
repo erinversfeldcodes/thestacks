@@ -250,7 +250,7 @@ suite =
                                 [ Selector.attribute
                                     (Html.Attributes.attribute "data-testid" "writing-assistant-consent-toggle")
                                 ]
-                            , Query.has [ Selector.exactText "Linking books in your writing" ]
+                            , Query.has [ Selector.exactText "AI help with your writing" ]
                             ]
             , test "⛔ initWithToken does NOT seed the folded-in consent from the auth payload" <|
                 -- ⛔ Planted red for the deleted login-blob seed. The consent

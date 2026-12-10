@@ -73,16 +73,16 @@ analyticsDescription =
 A named constant so the off-state wording lives in one place; the assertion that
 a reader actually sees it is in the settings e2e spec, against the rendered page.
 
-This used to describe a writing assistant that draws on your shelf and writing
-history. No such feature exists — it was designed, never built, and the claim has
-been retired. What the switch actually controls is narrower and worth saying
-plainly: whether a published post may be sent to an AI model to work out which
-books it mentions.
+The single `writing_assistant` consent gates TWO AI uses, so the copy names both:
+book-linking (a published post's text sent to an AI model to find the books it
+mentions) and the in-editor writing coach (the author's prompt and passages from
+their own earlier writing sent to an AI model). Describing only one was the GDPR
+transparency gap this copy was rewritten to close.
 
 -}
 writingAssistantOffDescription : String
 writingAssistantOffDescription =
-    "Your published posts are not sent to an AI model, so books you mention won't be linked automatically."
+    "Both AI writing features stay off: your published posts are not sent to an AI model to link books, and the in-editor writing coach is unavailable."
 
 
 {-| The verbatim copy shown under the search-indexing toggle. A named constant so
@@ -359,18 +359,18 @@ viewSection locked model =
             , viewSaveError "analytics-consent-error" "your analytics preference" model.analyticsSaving
             ]
         , div [ class "settings-section" ]
-            [ h2 [ class "settings-section__title" ] [ text "Linking books in your writing" ]
+            [ h2 [ class "settings-section__title" ] [ text "AI help with your writing" ]
             , p [ class "settings-section__desc" ]
                 [ text
                     (if model.writingAssistantConsent then
-                        "When you publish a post, its text is sent to an AI model to work out which books you mentioned, so they can be linked to the catalogue."
+                        "Turns on two AI features together. When you publish a post, its text is sent to an AI model to work out which books you mentioned, so they can be linked to the catalogue. And the writing coach in the editor can send your prompt and passages from your own earlier writing to an AI model, to help you think a draft through."
 
                      else
                         writingAssistantOffDescription
                     )
                 ]
             , div [ class "toggle-row" ]
-                [ label [ class "toggle-row__label" ] [ text "Link books automatically" ]
+                [ label [ class "toggle-row__label" ] [ text "Use AI help with my writing" ]
                 , button
                     [ class (toggleClass locked model.writingAssistantConsent)
                     , attribute "data-testid" "writing-assistant-consent-toggle"
@@ -379,7 +379,7 @@ viewSection locked model =
                     ]
                     [ text (toggleLabel locked model.writingAssistantConsent) ]
                 ]
-            , viewSaveError "writing-assistant-consent-error" "your book-linking preference" model.writingAssistantSaving
+            , viewSaveError "writing-assistant-consent-error" "your AI writing preference" model.writingAssistantSaving
             ]
         , div [ class "settings-section" ]
             [ h2 [ class "settings-section__title" ] [ text "Search-engine indexing" ]
