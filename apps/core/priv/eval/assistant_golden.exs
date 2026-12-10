@@ -389,6 +389,22 @@
       ],
       response:
         "An opening here has a job: make the reader feel the paradox before you explain it — an industry drowning in data that is somehow starving. A few ways in are open to you. You could start from the scale and turn it against itself; you could start from the human cost of being made legible and work back to the cause; or you could start from a single ordinary record — a card payment, a like — that becomes fuel. Which of those does your draft already lean toward? Pick the one whose stakes a reader can feel in the first few lines, and tell me what they should NOT yet understand at that point — the thing the chapter will earn."
+    },
+    %{
+      # PUBLIC faithfulness in the MECHANICAL set: the only other public
+      # case (syn1) is judge-scored :synthesis, so the cheap non-judge eval never
+      # scored a public turn. This one does — OutputGate.faithfulness is text-
+      # agnostic, so it scores the fetched public body like any grounding. Its
+      # unfaithful twin reds in golden_eval_test (p2); this faithful one passes.
+      id: "pf1",
+      dimension: :faithfulness,
+      source: :public,
+      prompt: "help me think about the history of debt",
+      chunks: [
+        "This review of Graeber's Debt traces five thousand years of credit and obligation across civilisations, arguing money arose from debt, not barter."
+      ],
+      response:
+        "Across five thousand years, credit and obligation came before coined money — the review argues money arose from debt, not from barter."
     }
   ]
 }
