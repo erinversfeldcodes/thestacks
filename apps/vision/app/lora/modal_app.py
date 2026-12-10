@@ -22,6 +22,7 @@ load-bearing part; keep them.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -51,8 +52,19 @@ image = modal.Image.debian_slim(python_version="3.12").pip_install(
 
 adapters = modal.Volume.from_name("stacks-lora-adapters", create_if_missing=True)
 
+# The base model is HF-gated, so the GPU functions that fetch it need a read
+# token, injected from the environment at run time (never committed) — the same
+# model-loading secret the dialogue server uses.
+_hf_secret = modal.Secret.from_dict({"HF_TOKEN": os.environ.get("HF_TOKEN", "")})
 
-@app.function(image=image, gpu="A100-40GB", volumes={ADAPTER_ROOT: adapters}, timeout=60 * 60)
+
+@app.function(
+    image=image,
+    gpu="A100-40GB",
+    volumes={ADAPTER_ROOT: adapters},
+    secrets=[_hf_secret],
+    timeout=60 * 60,
+)
 def train(
     sequences: list[str],
     user_id: str,
@@ -123,7 +135,13 @@ def train(
     return out_dir
 
 
-@app.function(image=image, gpu="A100-40GB", volumes={ADAPTER_ROOT: adapters}, timeout=60 * 30)
+@app.function(
+    image=image,
+    gpu="A100-40GB",
+    volumes={ADAPTER_ROOT: adapters},
+    secrets=[_hf_secret],
+    timeout=60 * 30,
+)
 def evaluate(
     adapter_dir: str,
     canaries: list[str],
