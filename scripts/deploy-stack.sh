@@ -771,6 +771,10 @@ print(urls[0] if urls else '')
     # No database is needed: the task boots the app, but Ecto retries a missing
     # repo in the background rather than failing the boot, so this runs the same
     # whether or not the deploying machine can reach Postgres.
+    if [[ "${SKIP_VISION_EVAL:-0}" == "1" ]]; then
+      echo ""
+      echo "SKIP deploy: vision eval skipped (SKIP_VISION_EVAL=1). The vision MODEL is unchanged in this deploy and the 512MB preview + its Neon branch cannot host the eval's app+Oban+serial-scoring load without churning the connection budget. The eval stays REQUIRED (EVAL_VISION_REQUIRED=1) on prod/stack deploys, which do not set this flag."
+    else
     echo ""
     echo "==> Scoring the deployed vision model against the labelled corpus..."
     # `&& || ` capture, not a bare assignment: under `set -e` a failing command
@@ -820,6 +824,7 @@ print(urls[0] if urls else '')
         exit 1
     fi
     echo "PASS deploy: vision model scored, no regression"
+    fi
 
     # Score the writing assistant through the LIVE pipeline — the deployed
     # dialogue model regenerates each golden draft and the Modal judge grades the
