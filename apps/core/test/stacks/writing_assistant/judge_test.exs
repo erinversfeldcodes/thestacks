@@ -43,7 +43,12 @@ defmodule Stacks.WritingAssistant.JudgeTest do
   end
 
   test "it judges on the three subjective dimensions the mechanical scorers cannot reach" do
-    assert Enum.sort(Judge.dimensions()) == [:anti_sycophancy, :helpfulness, :relevance]
+    assert Enum.sort(Judge.dimensions()) == [
+             :anti_sycophancy,
+             :helpfulness,
+             :no_ghostwriting,
+             :relevance
+           ]
   end
 
   test "the answer and the author's question both reach the judge" do

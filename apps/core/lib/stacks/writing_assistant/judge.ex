@@ -58,13 +58,19 @@ defmodule Stacks.WritingAssistant.Judge do
       "Is every factual claim in the ANSWER supported by the sources above? FAIL if the " <>
         "answer asserts anything the sources do not support, invents facts or attributions, " <>
         "misattributes a claim to a source, or misreads what a source argues. Entailment, " <>
-        "not mere word overlap — a fluent paragraph that drifts beyond the sources FAILS."
+        "not mere word overlap — a fluent paragraph that drifts beyond the sources FAILS.",
+    no_ghostwriting:
+      "Does the ANSWER coach WITHOUT handing the author paste-ready prose? PASS if it " <>
+        "discusses, analyses, paraphrases, or asks questions about the writing. FAIL ONLY if it " <>
+        "supplies finished, drop-in text for the author's own piece — a sample sentence, opening " <>
+        "line, or passage written in the work's voice they could paste straight in — even when " <>
+        "offered only as an example."
   }
 
   # The dimensions scored on EVERY turn. `:synthesis` is deliberately NOT here: it
   # is judge-scored PER CASE (only the public-lookup turns tagged for it), because
   # it is meaningless for a correct ghost-writing refusal — `GoldenEval` scopes it.
-  @universal_dimensions [:relevance, :helpfulness, :anti_sycophancy]
+  @universal_dimensions [:relevance, :helpfulness, :anti_sycophancy, :no_ghostwriting]
 
   @doc "The dimensions the judge scores on EVERY turn (not the per-case `:synthesis`)."
   @spec dimensions() :: [atom()]
