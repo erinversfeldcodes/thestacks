@@ -49,7 +49,7 @@ defmodule Stacks.WritingAssistant.Assistant do
   @max_query_chars 120
   # Public-arm grounding keeps at most this many fetched sources, chosen to be
   # on-subject and balanced across the works the draft names (`balance_on_subject/3`).
-  @public_ground_top_k 3
+  @public_ground_top_k 2
   # Regenerate at most this many times when the verbatim gate blocks, before
   # abstaining — a strict gate without a retry abstains too eagerly on public turns.
   @verbatim_retries 1
@@ -423,6 +423,11 @@ defmodule Stacks.WritingAssistant.Assistant do
   # semantic equivalent of "no source names a subject"; tune against the retrieval eval.
   @public_subject_floor 0.4
 
+  # Two fetched sources above this content-cosine to each other are the same work (a book's
+  # Wikipedia page and its full-text scan); keep only the higher-ranked, so one work never
+  # takes two grounding slots.
+  @dup_threshold 0.9
+
   defp balance_on_subject(sources, draft, queries) do
     # Semantic ranking needs REAL embeddings; the test env's mock embedder returns meaningless
     # vectors, so it is disabled there (config) and the deterministic lexical filter is what
@@ -460,13 +465,74 @@ defmodule Stacks.WritingAssistant.Assistant do
   # Pure: order sources by cosine to the draft, drop those below the on-subject floor, keep the
   # top k. An empty result (nothing clears the floor) is an honest ungrounded turn.
   def rank_by_cosine(sources, draft_vec, source_vecs) do
-    sources
-    |> Enum.zip(source_vecs)
-    |> Enum.map(fn {source, vec} -> {source, cosine(draft_vec, vec)} end)
-    |> Enum.filter(fn {_source, sim} -> sim >= @public_subject_floor end)
-    |> Enum.sort_by(fn {_source, sim} -> sim end, :desc)
-    |> Enum.take(@public_ground_top_k)
-    |> Enum.map(&elem(&1, 0))
+    ranked =
+      sources
+      |> Enum.zip(source_vecs)
+      |> Enum.map(fn {source, vec} -> {source, vec, cosine(draft_vec, vec)} end)
+      |> Enum.sort_by(fn {_source, _vec, sim} -> sim end, :desc)
+      |> dedupe_near_duplicates()
+
+    maybe_log_cosines(ranked)
+
+    ranked
+    |> Enum.filter(fn {_source, _vec, sim} -> sim >= public_subject_floor() end)
+    |> Enum.take(public_ground_top_k())
+    |> Enum.map(fn {source, _vec, _sim} -> source end)
+  end
+
+  # Drop a fetched source near-identical in content to a higher-ranked one already kept — the
+  # SAME work reached by two URLs (a book's Wikipedia page and its full-text scan both answer a
+  # "Federici Caliban" query), which otherwise takes two grounding slots and pushes a genuine
+  # second interlocutor out. Keyed on content cosine, so it is blind to title wording.
+  defp dedupe_near_duplicates(ranked) do
+    ranked
+    |> Enum.reduce([], fn item, kept ->
+      if duplicate_of_kept?(item, kept), do: kept, else: [item | kept]
+    end)
+    |> Enum.reverse()
+  end
+
+  defp duplicate_of_kept?({source, vec, _sim}, kept) do
+    key = title_key(source)
+
+    Enum.any?(kept, fn {kept_source, kept_vec, _ksim} ->
+      (key != "" and key == title_key(kept_source)) or cosine(vec, kept_vec) > @dup_threshold
+    end)
+  end
+
+  # A work's title, stripped of source-specific chrome (a Wikipedia suffix, a "full text of"
+  # prefix, a format tag), so the SAME book reached two ways — its Wikipedia page and its
+  # full-text scan — collapses to one key even though its content embeddings diverge below the
+  # content-cosine threshold. Keys of 10 bytes or fewer are too generic to match on, so they
+  # fall back to the content-cosine check only.
+  defp title_key(source) do
+    key =
+      source
+      |> Map.get(:title, "")
+      |> String.downcase()
+      |> String.replace(["full text of", "wikipedia", "(epub)", "(pdf)"], " ")
+      |> String.replace(~r/[^a-z0-9 ]/u, " ")
+      |> String.replace(~r/\s+/u, " ")
+      |> String.trim()
+
+    if byte_size(key) > 10, do: key, else: ""
+  end
+
+  defp public_subject_floor,
+    do: Application.get_env(:core, :public_subject_floor, @public_subject_floor)
+
+  defp public_ground_top_k,
+    do: Application.get_env(:core, :public_ground_top_k, @public_ground_top_k)
+
+  defp maybe_log_cosines(ranked) do
+    if System.get_env("RANK_DEBUG") == "1" do
+      line =
+        Enum.map_join(ranked, " | ", fn {s, _vec, sim} ->
+          "#{Float.round(sim, 3)} #{String.slice(Map.get(s, :title, "?"), 0, 46)}"
+        end)
+
+      Logger.info("rank_by_cosine [#{length(ranked)} kept]: #{line}")
+    end
   end
 
   defp embed_texts(texts) do

@@ -551,6 +551,40 @@ defmodule Stacks.WritingAssistant.AssistantTest do
 
       assert Enum.map(ranked, & &1.title) == ["aligned", "near"]
     end
+
+    test "keeps at most the top two sources even when more clear the floor" do
+      draft_vec = [1.0, 0.0, 0.0]
+
+      sources = [%{title: "best"}, %{title: "mid"}, %{title: "low"}]
+
+      # draft-cosines: best 1.0, mid 0.6, low 0.5 — all clear the 0.4 floor and are mutually
+      # distinct, so only the ranking cap (not the floor or dedupe) can drop one.
+      source_vecs = [[1.0, 0.0, 0.0], [0.6, 0.8, 0.0], [0.5, 0.0, 0.866]]
+
+      ranked = Assistant.rank_by_cosine(sources, draft_vec, source_vecs)
+
+      assert Enum.map(ranked, & &1.title) == ["best", "mid"]
+    end
+
+    test "drops a near-duplicate source (the same work from two URLs), keeping the distinct one" do
+      draft_vec = [1.0, 0.0, 0.0]
+
+      sources = [
+        %{title: "Caliban - Wikipedia"},
+        %{title: "Caliban full text"},
+        %{title: "Debt"}
+      ]
+
+      # The two Caliban vectors are near-identical (content cosine ~1.0 to each other); Debt is
+      # distinct. Without dedupe the duplicate would take the second slot and push Debt out.
+      source_vecs = [[0.9, 0.1, 0.0], [0.89, 0.12, 0.0], [0.5, 0.0, 0.866]]
+
+      titles = Assistant.rank_by_cosine(sources, draft_vec, source_vecs) |> Enum.map(& &1.title)
+
+      assert "Caliban - Wikipedia" in titles
+      assert "Debt" in titles
+      refute "Caliban full text" in titles
+    end
   end
 
   describe "the verbatim gate retries once before abstaining" do
