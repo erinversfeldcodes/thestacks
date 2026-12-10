@@ -116,6 +116,24 @@ afterDelete result =
     out
 
 
+modelAfterDelete : Result Http.Error () -> Post.Model
+modelAfterDelete result =
+    let
+        ( model, _ ) =
+            Post.initWithEffect "post-9" withToken Nothing "https://stacks.test"
+
+        ( requested, _, _ ) =
+            Post.updateWithEffect Post.RequestDeletePost model withToken
+
+        ( confirmed, _, _ ) =
+            Post.updateWithEffect Post.ConfirmDeletePost requested withToken
+
+        ( deleted, _, _ ) =
+            Post.updateWithEffect (Post.PostDeleted result) confirmed withToken
+    in
+    deleted
+
+
 suite : Test
 suite =
     describe "Page.Blog.Post, read as data"
@@ -192,4 +210,14 @@ suite =
             \() ->
                 afterDelete (Err (Http.BadStatus 500))
                     |> Expect.equal Post.NoOut
+
+        -- ⛔ A failed delete must keep the confirm view OPEN (deleteConfirming
+        -- stays True): the "Couldn't delete" error span renders only inside that
+        -- branch, so clearing it on failure left a destructive action with no
+        -- feedback. Before the fix this returned False.
+        , test "a failed delete keeps the confirm open so the error is shown" <|
+            \() ->
+                modelAfterDelete (Err (Http.BadStatus 500))
+                    |> .deleteConfirming
+                    |> Expect.equal True
         ]

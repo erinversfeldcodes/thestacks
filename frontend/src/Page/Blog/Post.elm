@@ -351,7 +351,10 @@ updateWithEffect msg model maybeToken =
                     ( { model | deleting = Success () }, Effect.None, PostWasDeleted )
 
                 Err err ->
-                    ( { model | deleting = Failure err, deleteConfirming = False }, Effect.None, NoOut )
+                    -- Keep deleteConfirming True so the confirm view stays open with
+                    -- the Failure error span shown and a retry/keep affordance — clearing
+                    -- it dropped to the plain button and swallowed the failure silently.
+                    ( { model | deleting = Failure err }, Effect.None, NoOut )
 
         DeleteComment commentId ->
             case maybeToken of
