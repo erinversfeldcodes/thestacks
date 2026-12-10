@@ -11,6 +11,7 @@ defmodule Stacks.WritingAssistant.SessionsTest do
   import Stacks.Factory
   import Ecto.Query
 
+  alias Stacks.GDPR.Export
   alias Stacks.WritingAssistant.{Session, Sessions, TurnFeedback}
 
   describe "list_for_user/1" do
@@ -62,6 +63,19 @@ defmodule Stacks.WritingAssistant.SessionsTest do
     test "a malformed id is not_found, not a crash" do
       user = insert(:user)
       assert {:error, :not_found} = Sessions.delete_for_user("not-a-uuid", user.id)
+    end
+
+    test "a session deleted via delete_for_user is absent from a later export" do
+      user = insert(:user)
+      kept = insert(:blog_assistant_session, user: user, topic: "post:keep")
+      removed = insert(:blog_assistant_session, user: user, topic: "post:remove")
+
+      assert {:ok, _} = Sessions.delete_for_user(removed.id, user.id)
+      assert {:ok, export} = Export.export_user_data(user.id)
+
+      ids = Enum.map(export.writing_assistant_sessions, & &1.id)
+      assert kept.id in ids
+      refute removed.id in ids
     end
   end
 end
