@@ -114,6 +114,7 @@ module Api exposing
     , adminSourcesResponseDecoder
     , adminVerifyMfaRequest
     , annotateChunkRequest
+    , annotateWorkRequest
     , approveSourceRequest
     , assistantSessionsDecoder
     , assistantTurnsRequest
@@ -3217,17 +3218,25 @@ type alias CorpusWork =
     , sourceFormat : String
     , importedAt : String
     , chunkCount : Int
+    , tags : List String
+    , exemplarQuality : Maybe Int
+    , doNotRetrieve : Bool
+    , note : Maybe String
     }
 
 
 corpusWorkDecoder : Decoder CorpusWork
 corpusWorkDecoder =
-    Decode.map5 CorpusWork
-        (Decode.field "id" Decode.string)
-        (Decode.field "title" Decode.string)
-        (Decode.field "source_format" Decode.string)
-        (Decode.field "imported_at" Decode.string)
-        (Decode.field "chunk_count" Decode.int)
+    Decode.succeed CorpusWork
+        |> andMap (Decode.field "id" Decode.string)
+        |> andMap (Decode.field "title" Decode.string)
+        |> andMap (Decode.field "source_format" Decode.string)
+        |> andMap (Decode.field "imported_at" Decode.string)
+        |> andMap (Decode.field "chunk_count" Decode.int)
+        |> andMap (Decode.field "tags" (Decode.list Decode.string))
+        |> andMap (Decode.field "exemplar_quality" (Decode.nullable Decode.int))
+        |> andMap (Decode.field "do_not_retrieve" Decode.bool)
+        |> andMap (Decode.field "note" (Decode.nullable Decode.string))
 
 
 {-| Decodes `GET /api/writing/works` — the reader's own imported works, under
@@ -3327,6 +3336,22 @@ annotation, so a checkbox toggle is just another post of the full set. All four
 fields travel every time; `exemplarQuality` and `note` encode as JSON `null`
 when unset.
 -}
+annotateWorkRequest : String -> { tags : List String, exemplarQuality : Maybe Int, doNotRetrieve : Bool, note : Maybe String } -> RequestSpec
+annotateWorkRequest workId annotation =
+    { method = "POST"
+    , url = Api.Url.path [ "api", "writing", "works", workId, "annotations" ] []
+    , body =
+        JsonBody
+            (Encode.object
+                [ ( "tags", Encode.list Encode.string annotation.tags )
+                , ( "exemplar_quality", encodeNullableInt annotation.exemplarQuality )
+                , ( "do_not_retrieve", Encode.bool annotation.doNotRetrieve )
+                , ( "note", encodeNullableString annotation.note )
+                ]
+            )
+    }
+
+
 annotateChunkRequest : String -> { tags : List String, exemplarQuality : Maybe Int, doNotRetrieve : Bool, note : Maybe String } -> RequestSpec
 annotateChunkRequest embeddingId annotation =
     { method = "POST"

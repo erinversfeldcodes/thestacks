@@ -52,6 +52,8 @@ type alias Model =
     , chunks : RemoteData Http.Error (List Api.CorpusChunk)
     , edits : Dict String ChunkEdit
     , saving : Dict String (RemoteData Http.Error ())
+    , workEdits : Dict String ChunkEdit
+    , workSaving : Dict String (RemoteData Http.Error ())
     , consentMissing : Bool
     , token : Maybe Api.Credentials
     }
@@ -97,8 +99,15 @@ type Msg
     | TagsChanged String String
     | NoteChanged String String
     | DoNotRetrieveToggled String Bool
+    | ExemplarSet String (Maybe Int)
     | SaveAnnotation String
     | AnnotationSaved String (Result Http.Error ())
+    | WorkTagsChanged String String
+    | WorkNoteChanged String String
+    | WorkDoNotRetrieveToggled String Bool
+    | WorkExemplarSet String (Maybe Int)
+    | SaveWorkAnnotation String
+    | WorkAnnotationSaved String (Result Http.Error ())
     | SessionExpiryDetected
 
 
@@ -132,6 +141,8 @@ initWithEffect maybeToken =
             , chunks = NotAsked
             , edits = Dict.empty
             , saving = Dict.empty
+            , workEdits = Dict.empty
+            , workSaving = Dict.empty
             , consentMissing = False
             , token = maybeToken
             }
@@ -268,9 +279,13 @@ updateWithEffect msg model =
                 ( { model | expanded = Nothing }, Effect.none, NoOut )
 
             else
+                let
+                    seeded =
+                        { model | workEdits = seedWorkEdit workId model.works model.workEdits }
+                in
                 case model.token of
                     Just token ->
-                        ( { model | expanded = Just workId, chunks = Loading }
+                        ( { seeded | expanded = Just workId, chunks = Loading }
                         , Effect.authed (Api.getCorpusChunksRequest workId)
                             token
                             { onExpired = SessionExpiryDetected
@@ -280,7 +295,7 @@ updateWithEffect msg model =
                         )
 
                     Nothing ->
-                        ( { model | expanded = Just workId }, Effect.none, NoOut )
+                        ( { seeded | expanded = Just workId }, Effect.none, NoOut )
 
         ChunksReceived (Ok chunks) ->
             ( { model | chunks = Success chunks, edits = seedEdits chunks }, Effect.none, NoOut )
@@ -304,6 +319,12 @@ updateWithEffect msg model =
             saveWith id
                 { model | edits = updateEdit id (\e -> { e | doNotRetrieve = newValue }) model.edits }
 
+        ExemplarSet id quality ->
+            ( { model | edits = updateEdit id (\e -> { e | exemplarQuality = quality }) model.edits }
+            , Effect.none
+            , NoOut
+            )
+
         SaveAnnotation id ->
             saveWith id model
 
@@ -312,6 +333,37 @@ updateWithEffect msg model =
 
         AnnotationSaved id (Err err) ->
             ( { model | saving = Dict.insert id (Failure err) model.saving }, Effect.none, NoOut )
+
+        WorkTagsChanged id newValue ->
+            ( { model | workEdits = updateEdit id (\e -> { e | tagsText = newValue }) model.workEdits }
+            , Effect.none
+            , NoOut
+            )
+
+        WorkNoteChanged id newValue ->
+            ( { model | workEdits = updateEdit id (\e -> { e | note = newValue }) model.workEdits }
+            , Effect.none
+            , NoOut
+            )
+
+        WorkDoNotRetrieveToggled id newValue ->
+            saveWorkWith id
+                { model | workEdits = updateEdit id (\e -> { e | doNotRetrieve = newValue }) model.workEdits }
+
+        WorkExemplarSet id quality ->
+            ( { model | workEdits = updateEdit id (\e -> { e | exemplarQuality = quality }) model.workEdits }
+            , Effect.none
+            , NoOut
+            )
+
+        SaveWorkAnnotation id ->
+            saveWorkWith id model
+
+        WorkAnnotationSaved id (Ok ()) ->
+            ( { model | workSaving = Dict.insert id (Success ()) model.workSaving }, Effect.none, NoOut )
+
+        WorkAnnotationSaved id (Err err) ->
+            ( { model | workSaving = Dict.insert id (Failure err) model.workSaving }, Effect.none, NoOut )
 
 
 {-| Post the full annotation for one chunk and mark it as saving. Shared by the
@@ -334,6 +386,35 @@ saveWith id model =
                 token
                 { onExpired = SessionExpiryDetected
                 , onResponse = Api.resolveWhatever >> AnnotationSaved id
+                }
+            , NoOut
+            )
+
+        _ ->
+            ( model, Effect.none, NoOut )
+
+
+{-| Post the full annotation for one WHOLE work and mark it as saving — the
+work-level counterpart of `saveWith`. Reads `workEdits` (seeded on expand so a
+field change is never a no-op) and posts to the work-annotation endpoint; shared
+by the work's explicit Save button and its do-not-retrieve toggle.
+-}
+saveWorkWith : String -> Model -> ( Model, Effect Msg, OutMsg )
+saveWorkWith id model =
+    case ( model.token, Dict.get id model.workEdits ) of
+        ( Just token, Just edit ) ->
+            ( { model | workSaving = Dict.insert id Loading model.workSaving }
+            , Effect.authed
+                (Api.annotateWorkRequest id
+                    { tags = parseTags edit.tagsText
+                    , exemplarQuality = edit.exemplarQuality
+                    , doNotRetrieve = edit.doNotRetrieve
+                    , note = noteValue edit.note
+                    }
+                )
+                token
+                { onExpired = SessionExpiryDetected
+                , onResponse = Api.resolveWhatever >> WorkAnnotationSaved id
                 }
             , NoOut
             )
@@ -431,6 +512,43 @@ editFromChunk chunk =
     , doNotRetrieve = chunk.doNotRetrieve
     , exemplarQuality = chunk.exemplarQuality
     }
+
+
+{-| The editable copy of a WHOLE work's own annotation — the work-level mirror
+of `editFromChunk`.
+-}
+editFromWork : Api.CorpusWork -> ChunkEdit
+editFromWork work =
+    { tagsText = String.join ", " work.tags
+    , note = Maybe.withDefault "" work.note
+    , doNotRetrieve = work.doNotRetrieve
+    , exemplarQuality = work.exemplarQuality
+    }
+
+
+{-| Seed the work edit for `workId` from the loaded works list, but only if it is
+not already there — so expanding a work a second time keeps any in-progress
+edits. Seeding on expand is what makes a later field change a real update:
+`updateEdit` no-ops on a key that is absent, so an unseeded `workEdits` would
+silently swallow every keystroke.
+-}
+seedWorkEdit : String -> RemoteData Http.Error (List Api.CorpusWork) -> Dict String ChunkEdit -> Dict String ChunkEdit
+seedWorkEdit workId works workEdits =
+    if Dict.member workId workEdits then
+        workEdits
+
+    else
+        case works of
+            Success list ->
+                case list |> List.filter (\w -> w.id == workId) |> List.head of
+                    Just work ->
+                        Dict.insert workId (editFromWork work) workEdits
+
+                    Nothing ->
+                        workEdits
+
+            _ ->
+                workEdits
 
 
 updateEdit : String -> (ChunkEdit -> ChunkEdit) -> Dict String ChunkEdit -> Dict String ChunkEdit
@@ -567,10 +685,68 @@ viewWork model work =
             , span [ class "wa-corpus__work-meta" ] [ text (workMeta work) ]
             ]
         , if model.expanded == Just work.id then
-            viewChunks model
+            div [ class "wa-corpus__work-body" ]
+                [ viewWorkAnnotation model work
+                , viewChunks model
+                ]
 
           else
             text ""
+        ]
+
+
+{-| The whole-work annotation editor shown above the chunk list when a work is
+expanded. Reads `workEdits` (seeded on expand), falling back to the work's own
+stored annotation so it renders correctly even before any edit is made.
+-}
+viewWorkAnnotation : Model -> Api.CorpusWork -> Html Msg
+viewWorkAnnotation model work =
+    let
+        edit =
+            Dict.get work.id model.workEdits
+                |> Maybe.withDefault (editFromWork work)
+    in
+    div [ class "wa-corpus__work-annotation" ]
+        [ h2 [ class "wa-corpus__work-annotation-heading" ] [ text "Annotate the whole work" ]
+        , label [ class "wa-corpus__toggle" ]
+            [ input
+                [ type_ "checkbox"
+                , checked edit.doNotRetrieve
+                , onCheck (WorkDoNotRetrieveToggled work.id)
+                ]
+                []
+            , span [ class "wa-corpus__toggle-label" ] [ text "Do not retrieve this work" ]
+            ]
+        , label [ class "wa-corpus__field" ]
+            [ span [ class "wa-corpus__field-label" ] [ text "Tags" ]
+            , input
+                [ class "form-field__input"
+                , type_ "text"
+                , value edit.tagsText
+                , placeholder "comma, separated, tags"
+                , onInput (WorkTagsChanged work.id)
+                ]
+                []
+            ]
+        , label [ class "wa-corpus__field" ]
+            [ span [ class "wa-corpus__field-label" ] [ text "Note" ]
+            , textarea
+                [ class "form-field__textarea"
+                , value edit.note
+                , onInput (WorkNoteChanged work.id)
+                ]
+                []
+            ]
+        , viewExemplar (WorkExemplarSet work.id) edit.exemplarQuality
+        , div [ class "wa-corpus__chunk-actions" ]
+            [ button
+                [ class "btn btn--secondary"
+                , onClick (SaveWorkAnnotation work.id)
+                , disabled (Dict.get work.id model.workSaving == Just Loading)
+                ]
+                [ text "Save" ]
+            , viewSaveState (Dict.get work.id model.workSaving)
+            ]
         ]
 
 
@@ -649,6 +825,7 @@ viewChunk model chunk =
                 ]
                 []
             ]
+        , viewExemplar (ExemplarSet chunk.id) edit.exemplarQuality
         , div [ class "wa-corpus__chunk-actions" ]
             [ button
                 [ class "btn btn--secondary"
@@ -659,6 +836,48 @@ viewChunk model chunk =
             , viewSaveState (Dict.get chunk.id model.saving)
             ]
         ]
+
+
+{-| The exemplar-quality control, shared by the chunk editor and the work-level
+annotation. Five buttons 1..5 set the rating through `toMsg (Just n)`; the
+selected one carries an extra `--on` class (a plain concatenated `class` string,
+so a mutation that drops it is visible). Clear sends `toMsg Nothing` and is
+disabled when nothing is set.
+-}
+viewExemplar : (Maybe Int -> Msg) -> Maybe Int -> Html Msg
+viewExemplar toMsg current =
+    div [ class "wa-corpus__exemplar" ]
+        [ span [ class "wa-corpus__field-label" ] [ text "Exemplar quality" ]
+        , div [ class "wa-corpus__exemplar-scale" ]
+            (List.map (exemplarStar toMsg current) (List.range 1 5)
+                ++ [ button
+                        [ class "wa-corpus__exemplar-clear"
+                        , type_ "button"
+                        , onClick (toMsg Nothing)
+                        , disabled (current == Nothing)
+                        ]
+                        [ text "Clear" ]
+                   ]
+            )
+        ]
+
+
+exemplarStar : (Maybe Int -> Msg) -> Maybe Int -> Int -> Html Msg
+exemplarStar toMsg current n =
+    let
+        selectedClass =
+            if current == Just n then
+                " wa-corpus__exemplar-star--on"
+
+            else
+                ""
+    in
+    button
+        [ class ("wa-corpus__exemplar-star" ++ selectedClass)
+        , type_ "button"
+        , onClick (toMsg (Just n))
+        ]
+        [ text (String.fromInt n) ]
 
 
 preview : String -> String

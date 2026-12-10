@@ -807,7 +807,7 @@ suite =
             -- in `%{sessions: [...]}` by `index/2`) and `WritingController`'s
             -- `render_work/1` (wrapped `%{works: [...]}`) and `render_chunk/1`
             -- (wrapped `%{chunks: [...]}`). topic/model (session) and
-            -- exemplar_quality/note (chunk) are the only nullable fields and are
+            -- exemplar_quality/note (work + chunk) are the only nullable fields and are
             -- driven null below; the rest are always present.
             -- The item decoders (assistantSessionDecoder, corpusWorkDecoder,
             -- corpusChunkDecoder) are internal to Api.elm; each list fixture
@@ -819,10 +819,10 @@ suite =
                 """
                 {"sessions":[{"id":"s-1","started_at":"2026-03-29T12:00:00Z","topic":"post:p1","model":"openai/gpt-oss-120b","feedback_count":3},{"id":"s-2","started_at":"2026-03-30T09:00:00Z","topic":null,"model":null,"feedback_count":0}]}
                 """
-            , accepts "the works list decodes"
+            , accepts "the works list decodes (null exemplar_quality + note in the row)"
                 Api.corpusWorksDecoder
                 """
-                {"works":[{"id":"w-1","title":"My Manuscript","source_format":"txt","imported_at":"2026-03-29T12:00:00Z","chunk_count":12}]}
+                {"works":[{"id":"w-1","title":"My Manuscript","source_format":"txt","imported_at":"2026-03-29T12:00:00Z","chunk_count":12,"tags":[],"exemplar_quality":null,"do_not_retrieve":false,"note":null}]}
                 """
             , accepts "the chunks list decodes (null exemplar_quality + note in a row)"
                 Api.corpusChunksDecoder
