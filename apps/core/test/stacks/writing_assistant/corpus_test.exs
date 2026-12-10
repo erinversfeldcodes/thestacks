@@ -80,6 +80,16 @@ defmodule Stacks.WritingAssistant.CorpusTest do
       assert a.embedding_id == chunk.id
       assert a.work_id == nil
     end
+
+    test "rejects annotating a work or chunk that is not the caller's" do
+      owner = insert(:user)
+      intruder = insert(:user)
+      {:ok, %{work: work}} = Corpus.import_document(owner.id, "W", @content, "md")
+      [chunk | _] = Repo.all(from(e in Embedding, where: e.source_id == ^work.id))
+
+      assert {:error, :not_found} = Corpus.annotate_work(intruder.id, work.id, %{tags: ["x"]})
+      assert {:error, :not_found} = Corpus.annotate_chunk(intruder.id, chunk.id, %{tags: ["x"]})
+    end
   end
 
   describe "list_works/1 and list_chunks/2" do

@@ -30,15 +30,31 @@ defmodule StacksWeb.WritingController do
 
   def annotate_work(conn, %{"work_id" => work_id} = params) do
     user = Guardian.Plug.current_resource(conn)
-    {:ok, annotation} = Corpus.annotate_work(user.id, work_id, annotation_attrs(params))
-    conn |> put_status(201) |> json(%{annotation_id: annotation.id})
+
+    with {:ok, attrs} <- annotation_attrs(params),
+         {:ok, annotation} <- Corpus.annotate_work(user.id, work_id, attrs) do
+      conn |> put_status(201) |> json(%{annotation_id: annotation.id})
+    else
+      error -> annotate_error(conn, error)
+    end
   end
 
   def annotate_chunk(conn, %{"embedding_id" => embedding_id} = params) do
     user = Guardian.Plug.current_resource(conn)
-    {:ok, annotation} = Corpus.annotate_chunk(user.id, embedding_id, annotation_attrs(params))
-    conn |> put_status(201) |> json(%{annotation_id: annotation.id})
+
+    with {:ok, attrs} <- annotation_attrs(params),
+         {:ok, annotation} <- Corpus.annotate_chunk(user.id, embedding_id, attrs) do
+      conn |> put_status(201) |> json(%{annotation_id: annotation.id})
+    else
+      error -> annotate_error(conn, error)
+    end
   end
+
+  defp annotate_error(conn, {:error, :invalid_exemplar}),
+    do: conn |> put_status(422) |> json(%{error: "invalid_exemplar_quality"})
+
+  defp annotate_error(conn, {:error, :not_found}),
+    do: conn |> put_status(404) |> json(%{error: "not_found"})
 
   def works(conn, _params) do
     user = Guardian.Plug.current_resource(conn)
@@ -56,7 +72,11 @@ defmodule StacksWeb.WritingController do
       title: w.title,
       source_format: w.source_format,
       imported_at: w.imported_at,
-      chunk_count: w.chunk_count
+      chunk_count: w.chunk_count,
+      tags: w.tags,
+      exemplar_quality: w.exemplar_quality,
+      do_not_retrieve: w.do_not_retrieve,
+      note: w.note
     }
   end
 
@@ -87,11 +107,32 @@ defmodule StacksWeb.WritingController do
     do: conn |> put_status(422) |> json(%{error: "import_failed"})
 
   defp annotation_attrs(params) do
-    %{
-      tags: Map.get(params, "tags", []),
-      exemplar_quality: Map.get(params, "exemplar_quality"),
-      do_not_retrieve: Map.get(params, "do_not_retrieve", false),
-      note: Map.get(params, "note")
-    }
+    case validate_exemplar(Map.get(params, "exemplar_quality")) do
+      {:ok, exemplar} ->
+        {:ok,
+         %{
+           tags: Map.get(params, "tags", []),
+           exemplar_quality: exemplar,
+           do_not_retrieve: Map.get(params, "do_not_retrieve", false),
+           note: Map.get(params, "note")
+         }}
+
+      :error ->
+        {:error, :invalid_exemplar}
+    end
   end
+
+  # exemplar_quality is an optional 1..5 mark (5 = most exemplary); anything else
+  # from the client is rejected rather than stored as an out-of-range integer.
+  defp validate_exemplar(nil), do: {:ok, nil}
+  defp validate_exemplar(q) when is_integer(q) and q >= 1 and q <= 5, do: {:ok, q}
+
+  defp validate_exemplar(q) when is_binary(q) do
+    case Integer.parse(q) do
+      {n, ""} when n >= 1 and n <= 5 -> {:ok, n}
+      _ -> :error
+    end
+  end
+
+  defp validate_exemplar(_), do: :error
 end

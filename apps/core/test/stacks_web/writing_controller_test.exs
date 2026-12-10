@@ -87,5 +87,45 @@ defmodule StacksWeb.WritingControllerTest do
 
       assert %{"annotation_id" => _} = json_response(conn, 201)
     end
+
+    test "accepts a valid exemplar_quality (1..5)", %{conn: conn} do
+      user = insert(:user)
+      Consent.grant_consent(user.id, "writing_assistant")
+      {:ok, %{work: work}} = Corpus.import_document(user.id, "W", "a draft", "md")
+
+      conn =
+        conn
+        |> authed(user)
+        |> post("/api/writing/works/#{work.id}/annotations", %{exemplar_quality: 4})
+
+      assert %{"annotation_id" => _} = json_response(conn, 201)
+    end
+
+    test "rejects an out-of-range exemplar_quality with 422", %{conn: conn} do
+      user = insert(:user)
+      Consent.grant_consent(user.id, "writing_assistant")
+      {:ok, %{work: work}} = Corpus.import_document(user.id, "W", "a draft", "md")
+
+      conn =
+        conn
+        |> authed(user)
+        |> post("/api/writing/works/#{work.id}/annotations", %{exemplar_quality: 9})
+
+      assert %{"error" => "invalid_exemplar_quality"} = json_response(conn, 422)
+    end
+
+    test "rejects annotating another user's work with 404", %{conn: conn} do
+      owner = insert(:user)
+      intruder = insert(:user)
+      Consent.grant_consent(intruder.id, "writing_assistant")
+      {:ok, %{work: work}} = Corpus.import_document(owner.id, "W", "a draft", "md")
+
+      conn =
+        conn
+        |> authed(intruder)
+        |> post("/api/writing/works/#{work.id}/annotations", %{tags: ["x"]})
+
+      assert %{"error" => "not_found"} = json_response(conn, 404)
+    end
   end
 end

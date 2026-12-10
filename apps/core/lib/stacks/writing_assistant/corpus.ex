@@ -111,13 +111,24 @@ defmodule Stacks.WritingAssistant.Corpus do
         |> Repo.all()
         |> Map.new()
 
+      work_annotations =
+        from(a in CorpusAnnotation, where: a.user_id == ^user_id and not is_nil(a.work_id))
+        |> Repo.all()
+        |> Map.new(fn a -> {a.work_id, a} end)
+
       Enum.map(works, fn w ->
+        annotation = Map.get(work_annotations, w.id)
+
         %{
           id: w.id,
           title: w.title,
           source_format: w.source_format,
           imported_at: w.imported_at,
-          chunk_count: Map.get(counts, w.id, 0)
+          chunk_count: Map.get(counts, w.id, 0),
+          tags: annotation_field(annotation, :tags, []),
+          exemplar_quality: annotation_field(annotation, :exemplar_quality, nil),
+          do_not_retrieve: annotation_field(annotation, :do_not_retrieve, false),
+          note: annotation_field(annotation, :note, nil)
         }
       end)
     end)
@@ -172,14 +183,37 @@ defmodule Stacks.WritingAssistant.Corpus do
   @doc "Annotate a whole imported work (tags, exemplar_quality, do_not_retrieve, note)."
   @spec annotate_work(Ecto.UUID.t(), Ecto.UUID.t(), map()) ::
           {:ok, CorpusAnnotation.t()} | {:error, term()}
-  def annotate_work(user_id, work_id, attrs),
-    do: annotate(user_id, [work_id: work_id, embedding_id: nil], attrs)
+  def annotate_work(user_id, work_id, attrs) do
+    if owns?(ImportedWork, user_id, work_id) do
+      annotate(user_id, [work_id: work_id, embedding_id: nil], attrs)
+    else
+      {:error, :not_found}
+    end
+  end
 
   @doc "Annotate a single chunk (an op.embeddings row)."
   @spec annotate_chunk(Ecto.UUID.t(), Ecto.UUID.t(), map()) ::
           {:ok, CorpusAnnotation.t()} | {:error, term()}
-  def annotate_chunk(user_id, embedding_id, attrs),
-    do: annotate(user_id, [work_id: nil, embedding_id: embedding_id], attrs)
+  def annotate_chunk(user_id, embedding_id, attrs) do
+    if owns?(Embedding, user_id, embedding_id) do
+      annotate(user_id, [work_id: nil, embedding_id: embedding_id], attrs)
+    else
+      {:error, :not_found}
+    end
+  end
+
+  # Reject annotating a work/chunk that is not the caller's: otherwise the
+  # annotation is an orphan the owner never sees (reads are user-scoped) and the
+  # "non-owner rejected" contract goes unmet. A malformed id is not-found too.
+  defp owns?(schema, user_id, id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} ->
+        from(r in schema, where: r.user_id == ^user_id and r.id == ^uuid) |> Repo.exists?()
+
+      :error ->
+        false
+    end
+  end
 
   defp annotate(user_id, target, attrs) do
     Scope.with_user(user_id, fn ->
