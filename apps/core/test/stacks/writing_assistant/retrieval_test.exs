@@ -39,6 +39,18 @@ defmodule Stacks.WritingAssistant.RetrievalTest do
     Repo.insert!(struct(Embedding, Map.merge(defaults, attrs)))
   end
 
+  # A vector whose cosine to `axis(primary)` is 1/sqrt(1+s^2): 1.0 on `primary`,
+  # `s` on a distinct axis. s=0.3288 → cosine ~0.950; s=0.4843 → cosine ~0.900.
+  defp blend(primary, other, s) do
+    for j <- 0..1023 do
+      cond do
+        j == primary -> 1.0
+        j == other -> s
+        true -> 0.0
+      end
+    end
+  end
+
   test "ranks the nearest chunk first and decrypts its text" do
     user = insert(:user)
     chunk(user.id, 5, "the summer manuscript")
@@ -141,5 +153,63 @@ defmodule Stacks.WritingAssistant.RetrievalTest do
 
     assert "version one chunk" in texts
     refute "version two chunk" in texts
+  end
+
+  test "an exemplar-marked chunk outranks a more-similar but unmarked chunk" do
+    user = insert(:user)
+    # less similar (cosine ~0.90) but marked exemplary
+    marked = chunk(user.id, 0, "the exemplary passage", %{embedding: blend(5, 901, 0.4843)})
+    # more similar (cosine ~0.95) but unmarked
+    chunk(user.id, 0, "the merely-relevant passage", %{embedding: blend(5, 900, 0.3288)})
+
+    Repo.insert!(%CorpusAnnotation{
+      user_id: user.id,
+      embedding_id: marked.id,
+      exemplar_quality: 5
+    })
+
+    [top | _] = Retrieval.retrieve(user.id, axis(5), embedding_version: @version, k: 2)
+    assert top.chunk_text == "the exemplary passage"
+  end
+
+  # ⛔ ANTI-VACUITY for the case above: with NO exemplar mark the MORE-similar
+  # chunk must win — so the flip above is caused by the boost, not by insertion
+  # order, a tie, or a wrong assertion.
+  test "without an exemplar mark, the more-similar chunk wins" do
+    user = insert(:user)
+    chunk(user.id, 0, "the exemplary passage", %{embedding: blend(5, 901, 0.4843)})
+    chunk(user.id, 0, "the merely-relevant passage", %{embedding: blend(5, 900, 0.3288)})
+
+    [top | _] = Retrieval.retrieve(user.id, axis(5), embedding_version: @version, k: 2)
+    assert top.chunk_text == "the merely-relevant passage"
+  end
+
+  test "a work-level exemplar mark boosts the work's chunks" do
+    user = insert(:user)
+
+    work =
+      Repo.insert!(%ImportedWork{
+        user_id: user.id,
+        title: "Exemplary work",
+        source_format: "txt",
+        imported_at: DateTime.utc_now()
+      })
+
+    # the marked work's chunk is less similar (0.90) than an unmarked chunk (0.95)
+    chunk(user.id, 0, "from the exemplary work", %{
+      source_id: work.id,
+      embedding: blend(5, 901, 0.4843)
+    })
+
+    chunk(user.id, 0, "from an ordinary work", %{embedding: blend(5, 900, 0.3288)})
+
+    Repo.insert!(%CorpusAnnotation{
+      user_id: user.id,
+      work_id: work.id,
+      exemplar_quality: 5
+    })
+
+    [top | _] = Retrieval.retrieve(user.id, axis(5), embedding_version: @version, k: 2)
+    assert top.chunk_text == "from the exemplary work"
   end
 end

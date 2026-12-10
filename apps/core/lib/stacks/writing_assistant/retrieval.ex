@@ -32,6 +32,15 @@ defmodule Stacks.WritingAssistant.Retrieval do
 
   @default_k 8
 
+  # Exemplar weighting. A chunk the author has marked as exemplary
+  # (exemplar_quality 1..5) gets a BOUNDED boost to its cosine score, so their
+  # best writing is preferred AMONG similarly-relevant chunks without overriding
+  # a markedly more relevant one. A chunk-level mark wins over its work-level
+  # mark; an unmarked chunk gets no boost. Small by design — relevance stays
+  # primary, and the boost is computed from plaintext metadata (no decryption).
+  @exemplar_max 5
+  @exemplar_weight 0.1
+
   @type result :: %{
           id: binary(),
           score: float(),
@@ -60,15 +69,24 @@ defmodule Stacks.WritingAssistant.Retrieval do
     source_type = Keyword.get(opts, :source_type)
 
     {redacted_chunk_ids, redacted_work_ids} = redacted(user_id)
+    {chunk_exemplar, work_exemplar} = exemplar_scores(user_id)
 
     scored =
       Embedding
       |> where([e], e.user_id == ^user_id and e.embedding_version == ^version)
       |> restrict_source_type(source_type)
       |> exclude_redacted(redacted_chunk_ids, redacted_work_ids)
-      |> select([e], %{id: e.id, embedding: e.embedding})
+      |> select([e], %{
+        id: e.id,
+        embedding: e.embedding,
+        source_type: e.source_type,
+        source_id: e.source_id
+      })
       |> Repo.all()
-      |> Enum.map(fn %{id: id, embedding: vector} -> {id, cosine(query_vector, vector)} end)
+      |> Enum.map(fn %{id: id, embedding: vector, source_type: st, source_id: sid} ->
+        boost = exemplar_boost(exemplar_for(id, st, sid, chunk_exemplar, work_exemplar))
+        {id, cosine(query_vector, vector) + boost}
+      end)
       |> Enum.sort_by(&elem(&1, 1), :desc)
       |> Enum.take(k)
 
@@ -88,6 +106,37 @@ defmodule Stacks.WritingAssistant.Retrieval do
     chunk_ids = for {embedding_id, _} <- rows, not is_nil(embedding_id), do: embedding_id
     work_ids = for {_, work_id} <- rows, not is_nil(work_id), do: work_id
     {chunk_ids, work_ids}
+  end
+
+  # The exemplar-quality maps: embedding_id -> quality (chunk-level mark) and
+  # work_id -> quality (work-level mark). `exemplar_quality` is plaintext, so the
+  # boost needs no decryption; only annotations that actually set a quality load.
+  defp exemplar_scores(user_id) do
+    rows =
+      CorpusAnnotation
+      |> where([a], a.user_id == ^user_id and not is_nil(a.exemplar_quality))
+      |> select([a], {a.embedding_id, a.work_id, a.exemplar_quality})
+      |> Repo.all()
+
+    chunk_map = for {eid, _w, q} <- rows, not is_nil(eid), into: %{}, do: {eid, q}
+    work_map = for {_e, wid, q} <- rows, not is_nil(wid), into: %{}, do: {wid, q}
+    {chunk_map, work_map}
+  end
+
+  # A chunk-level mark wins over the work-level mark of the work it belongs to.
+  defp exemplar_for(id, source_type, source_id, chunk_map, work_map) do
+    cond do
+      Map.has_key?(chunk_map, id) -> Map.get(chunk_map, id)
+      source_type == "imported_work" -> Map.get(work_map, source_id)
+      true -> nil
+    end
+  end
+
+  defp exemplar_boost(nil), do: 0.0
+
+  defp exemplar_boost(quality) when is_integer(quality) do
+    clamped = quality |> max(0) |> min(@exemplar_max)
+    @exemplar_weight * clamped / @exemplar_max
   end
 
   defp restrict_source_type(query, nil), do: query
