@@ -6,6 +6,7 @@ defmodule StacksWeb.WritingControllerTest do
 
   alias Core.Repo
   alias Stacks.Accounts.Guardian
+  alias Stacks.AI.MockClient
   alias Stacks.GDPR.Consent
   alias Stacks.WritingAssistant.{Corpus, Embedding, ImportedWork}
 
@@ -64,6 +65,36 @@ defmodule StacksWeb.WritingControllerTest do
         |> post("/api/writing/import", %{title: "M", format: "rtf", content: @content_b64})
 
       assert %{"error" => "unsupported_format"} = json_response(conn, 422)
+    end
+
+    test "a transient embed failure returns a retryable 503, not a bare error", %{conn: conn} do
+      user = insert(:user)
+      Consent.grant_consent(user.id, "writing_assistant")
+      # the cold-Modal case: the embed service is momentarily unavailable
+      MockClient.put_response("embed", {:error, :circuit_open})
+
+      conn =
+        conn
+        |> authed(user)
+        |> post("/api/writing/import", %{title: "M", format: "txt", content: @content_b64})
+
+      assert %{"error" => "embed_unavailable", "retryable" => true} = json_response(conn, 503)
+      assert Repo.aggregate(ImportedWork, :count) == 0
+    end
+
+    # ⛔ ANTI-VACUITY for the case above: a PERMANENT embed-data error must stay a
+    # 422, so the 503 is the retryable CLASSIFICATION, not a blanket status.
+    test "a malformed embed response is a permanent 422, not retryable", %{conn: conn} do
+      user = insert(:user)
+      Consent.grant_consent(user.id, "writing_assistant")
+      MockClient.put_response("embed", {:ok, %{"garbage" => true}})
+
+      conn =
+        conn
+        |> authed(user)
+        |> post("/api/writing/import", %{title: "M", format: "txt", content: @content_b64})
+
+      assert %{"error" => "import_failed"} = json_response(conn, 422)
     end
   end
 

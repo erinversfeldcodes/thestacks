@@ -103,8 +103,24 @@ defmodule StacksWeb.WritingController do
   defp respond_import(conn, {:error, :no_text_extracted}),
     do: conn |> put_status(422) |> json(%{error: "no_text_extracted"})
 
-  defp respond_import(conn, {:error, _reason}),
-    do: conn |> put_status(422) |> json(%{error: "import_failed"})
+  defp respond_import(conn, {:error, reason}) do
+    if retryable_import_error?(reason) do
+      # A transient embed/vision failure (the service was slow or down — the
+      # cold-Modal case that used to 500 on a pinned DB connection) is RETRYABLE:
+      # tell the client to try again rather than treat it as a permanent reject.
+      conn |> put_status(503) |> json(%{error: "embed_unavailable", retryable: true})
+    else
+      conn |> put_status(422) |> json(%{error: "import_failed"})
+    end
+  end
+
+  # Only the DATA-shape errors from `Embedder.embed` (the model returned a
+  # malformed or wrong-dimension response) are permanent; every other embed-path
+  # failure is a transient service error the client can retry.
+  defp retryable_import_error?({:unexpected_dim, _}), do: false
+  defp retryable_import_error?({:vector_count_mismatch, _, _}), do: false
+  defp retryable_import_error?({:malformed_embed_response, _}), do: false
+  defp retryable_import_error?(_), do: true
 
   defp annotation_attrs(params) do
     case validate_exemplar(Map.get(params, "exemplar_quality")) do
