@@ -181,7 +181,13 @@ def evaluate(
         return str(tokenizer.decode(out[0][ids["input_ids"].shape[1] :], skip_special_tokens=True))
 
     def mean_loss(text: str) -> float:
-        ids = tokenizer(text, return_tensors="pt").to(model.device)
+        # Bound the forward pass: an imported document can be 100k+ tokens, which
+        # exceeds the context window and OOMs the GPU on the logits tensor. Score
+        # the first training-chunk-sized window (max_length=1024) — a memorised
+        # member still shows a lower loss there, so the MIA signal is preserved.
+        ids = tokenizer(text, return_tensors="pt", truncation=True, max_length=1024).to(
+            model.device
+        )
         with torch.no_grad():
             return float(model(**ids, labels=ids["input_ids"]).loss)
 
