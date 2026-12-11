@@ -47,7 +47,7 @@ From `apps/vision/`, with Modal configured (`modal token new` once):
 
 ```sh
 modal run app/lora/modal_app.py --docs-dir ./path/to/your/writing --user-id <you>
-# per-run knobs: --epochs N (default 1), --rank R (default 16) — lower = safer/cheaper.
+# per-run knobs: --epochs, --rank, --dropout, --learning-rate — lower rank / higher dropout = less memorisation (to clear the ship-gate).
 # long run? use `modal run --detach …` so a closed terminal can't kill it.
 ```
 

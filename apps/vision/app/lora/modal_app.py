@@ -234,7 +234,15 @@ def _read_docs(docs_dir: str) -> list[str]:
 
 
 @app.local_entrypoint()
-def main(docs_dir: str, user_id: str, holdout: int = 2, epochs: int = 1, rank: int = 16) -> None:
+def main(
+    docs_dir: str,
+    user_id: str,
+    holdout: int = 2,
+    epochs: int = 1,
+    rank: int = 16,
+    dropout: float = 0.1,
+    learning_rate: float = 2e-4,
+) -> None:
     """Orchestrate the pipeline: read the author's text, carve off `holdout`
     documents as membership-inference NON-members (never trained on), prepare +
     train on the rest, then run the ship-gate and print the verdict."""
@@ -245,7 +253,14 @@ def main(docs_dir: str, user_id: str, holdout: int = 2, epochs: int = 1, rank: i
     nonmembers, members = documents[:holdout], documents[holdout:]
     prepared = prepare(members)
 
-    adapter_dir = train.remote(prepared.sequences, user_id, epochs=epochs, rank=rank)
+    adapter_dir = train.remote(
+        prepared.sequences,
+        user_id,
+        epochs=epochs,
+        rank=rank,
+        dropout=dropout,
+        learning_rate=learning_rate,
+    )
 
     # Canary prefixes are the first half of each planted canary; extraction uses
     # the opening of each member document against its true continuation.
