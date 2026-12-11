@@ -282,6 +282,38 @@ safe the §4b way, not by exception to it:
   jsonb `public_sources` column is declared in the erasure schema-guard's
   jsonb-governance list (public metadata, not personal).
 
+## 4e. Shared craft-knowledge arm (owner direction, 2026-12-11)
+
+The coach's knowledge is not only the author's own writing (§4a) and the live public
+web (§4c): it also draws on a SHARED, platform-curated body of craft knowledge — how to
+write well, how to interrogate a draft — available to every user. The owner authors this
+(e.g. a book on writing craft) and it grounds every author's sessions.
+
+**This is KNOWLEDGE, so it is RAG, not a fine-tune.** Baking craft content into model
+weights (a LoRA) is the wrong tool: fine-tuning teaches behaviour/style, not reliable
+facts — training on a craft text yields confident-but-unreliable advice (fine-tuning on
+new knowledge increases hallucination), no provenance, no cheap update, and
+verbatim-reproduction risk. "The coach knows how to write well" is therefore served by a
+shared retrieval store, retrieved and CITED like any other grounding.
+
+- **A THIRD retrieval arm, platform-scoped.** A store separate from the per-user corpus
+  (§4a): craft chunks + embeddings + citation metadata, keyed to the PLATFORM, not a user.
+  The assistant blends it with the per-user arm (§4a) and the public arm (§4c) at grounding
+  time; the coach may cite a craft principle by source.
+- **Different data class, different lifecycle.** This is PLATFORM CONTENT (the owner's
+  craft material, deliberately shared), NOT per-user personal data. So it is NOT in the
+  per-user erasure path, is NOT per-user `CLOAK`-encrypted, and does not appear in a user's
+  export — it is the same for everyone and governed as platform content, not as a user's
+  PII. (The owner's IP remains the owner's; access = grounding-for-all, cited.)
+- **Indexed on content-change, never on deploy (§6a).** The craft embeddings are persistent
+  data, (re)built only when the owner adds or revises craft content — a deploy READS the
+  store, never re-embeds it. Cheap: embedding is a one-time CPU op per content change;
+  retrieval is in-DB kNN.
+- **Rights + copyright gate.** The shared store holds only content the owner has the right
+  to distribute; RAG's retrieve-quote-CITE posture (short cited spans, never the whole text
+  in weights) is the rights-friendly one, and the §4c never-verbatim gate
+  (`OutputGate.verbatim/3`) applies to craft-grounded turns too.
+
 ## 5. Preconditions (no reader sees generated text before these exist)
 
 | Precondition | Story | State |
@@ -310,6 +342,68 @@ safe the §4b way, not by exception to it:
   cited PUBLIC snippets (not only §4a's retrieved spans), the gate reds on a planted
   unfaithful public-grounded output, and the copyright gate (`OutputGate.verbatim/3` over
   the fetched source text) reds on planted verbatim from a public source.
+
+### 6a. Artifact promotion & rollout — preview → prod (owner direction, 2026-12-11)
+
+§6's eval gate is the quality bar; this fixes HOW a model or data artifact crosses from
+preview to prod, so a preview-built artifact can never serve prod unproven.
+
+**Deploys ship CODE; model/data artifacts are promoted separately.** The base/judge/vision
+models, a LoRA adapter, and the §4e craft index are not git artifacts — they are persistent
+data (Modal volumes / DB). They reach prod by a DELIBERATE, GATED promote action, never
+automatically on a code deploy.
+
+- **One version in prod, env-isolated.** Each artifact has a PREVIEW scope (build + test)
+  and a PROD scope (the one blessed version prod serves). Prod never auto-reads a preview
+  artifact. (Today the LoRA adapter volume is shared preview↔prod with no boundary — this
+  closes that hole.)
+- **The promote is gated, atomic, reversible.** Promote = (1) run the §6 benchmark eval
+  (+ the privacy ship-gate for a LoRA) against the candidate; (2) require MEETS-OR-EXCEEDS
+  the recorded prod baseline on every dimension; (3) atomically flip the prod version and
+  record the new baseline (model-stamped, so a new version re-proves itself); (4) keep the
+  previous prod version for instant rollback.
+- **The eval is a HARD prod gate.** As `EVAL_VISION_REQUIRED=1` already blocks a regressing
+  vision deploy, `EVAL_ASSISTANT_REQUIRED=1` blocks a regressing assistant promotion — wired
+  once a trustworthy live+judge baseline is recorded (report-only until then).
+- **A gate is only as good as its metrics.** The privacy ship-gate's MIA is scoped to the
+  author's PRIVATE documents (public-domain membership is not a privacy harm),
+  base-controlled (the candidate's loss delta vs the base model, so pretraining knowledge —
+  e.g. public-domain texts the base already saw — cannot confound it), and over an adequate
+  hold-out (MIA at hold-out 2 is a coarse, knob-insensitive artifact). The threshold stays
+  strict; it is not loosened to accommodate a confounded reading. For a SHARED adapter the
+  stakes rise — it serves every user, so any PRIVATE content it trained on could leak to
+  anyone; a public-only shared corpus keeps this gate moot, and putting private content into
+  a shared adapter is a deliberate, gated choice.
+
+**The shared model is customised by BOTH arms + a shared LoRA.** Knowledge comes from RAG
+(§4e shared craft + §4c public); voice/behaviour from a SHARED baseline LoRA (plus the
+coaching prompt for stance). Knowledge is never a LoRA's job — that is always RAG.
+
+**LoRA splits by scope (owner direction, 2026-12-11):**
+- **SHARED baseline LoRA — in scope now.** The existing #636 pipeline, re-scoped from
+  per-user to PLATFORM: one adapter, trained on the shared corpus (see the public/private
+  split below), served to EVERY user, retrained only when the shared corpus changes. Cost
+  is bounded (~$3 per occasional retrain, not per-user, not per-write), so it rides this
+  §6a gate + promote now. It earns its keep only if it beats the coaching PROMPT on voice,
+  so RAG + prompt are proven first.
+- **PER-USER LoRA — deferred.** Matching an individual author's tone over time is N
+  adapters — the real budget sink — and waits for a cheaper path (A10G + QLoRA) and a
+  demonstrated win.
+
+**Cost posture.** The RAG arms (§4a per-user, §4e shared craft) are the cheap,
+always-available core — embedding is one-time CPU, retrieval ~free. The shared LoRA is an
+occasional ~$3 retrain; the per-user LoRA is the deferred, recurring cost.
+
+**Initial launch / cold-start (e.g. wave 23).** The first prod version of each artifact is
+established by a COORDINATED release — the deliberate exception to "promotion is decoupled
+from deploy." The code merge deploys the serving code + models (eval-gated via
+`EVAL_*_REQUIRED`), and the data artifacts (the shared LoRA, the §4e craft index) are
+promoted preview→prod in the SAME release, because the feature's first prod appearance needs
+its models to land with it. The FIRST promote RECORDS the baseline (there is no prior
+version to regress from) once the eval runs cleanly and the privacy gate passes; every
+promote AFTER it follows the normal decoupled, no-regression rule. Prerequisite: a real
+(non-placeholder) eval baseline must be recorded first — `check-assistant-promoted.sh`
+blocks promotion while the baseline is a placeholder.
 
 ## 7. Migration path
 
