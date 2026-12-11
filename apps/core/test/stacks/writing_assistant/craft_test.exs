@@ -4,8 +4,9 @@ defmodule Stacks.WritingAssistant.CraftTest do
 
       Two things are proven here: that ingest extracts → chunks → embeds → stores
       like the §4a corpus import, AND the classification crux of this feature —
-      that the store is PLATFORM content, not per-user PII: no user column, stored
-      in the CLEAR (not Cloak-encrypted), and untouched by per-user erasure.
+      that the store is PLATFORM content, not per-user PII (no user column,
+      untouched by per-user erasure) while being the owner's CONFIDENTIAL IP,
+      Cloak-encrypted at rest (chunk text + vector read as ciphertext).
   """
   use Core.DataCase, async: false
 
@@ -34,7 +35,8 @@ defmodule Stacks.WritingAssistant.CraftTest do
       assert is_integer(row.chunk_index)
       assert row.model == "bge-m3"
       assert row.chunk_text =~ "summer's day"
-      assert length(Pgvector.to_list(row.embedding)) == 1024
+      # chunk text + vector both DECRYPT on load (encrypted field types).
+      assert length(row.embedding) == 1024
     end
 
     test "re-ingesting the same source REPLACES its chunks (idempotent), not appends" do
@@ -71,7 +73,7 @@ defmodule Stacks.WritingAssistant.CraftTest do
     end
   end
 
-  describe "data classification — PLATFORM content, not per-user PII (§4e)" do
+  describe "data classification — PLATFORM content, not per-user PII, CONFIDENTIAL IP (§4e)" do
     test "op.craft_knowledge has NO user-referencing column" do
       # The crux: with no user_id (nor any *_id/*_by_id uuid), the table is
       # outside the op.users FK graph erasure walks — the deletion schema-guard's
@@ -99,25 +101,46 @@ defmodule Stacks.WritingAssistant.CraftTest do
                "be platform-scoped (no user), or erasure would need to reach it"
     end
 
-    test "chunk text and vector are stored in the CLEAR, not Cloak-encrypted" do
-      {:ok, _} = Craft.ingest_document("Plaintext Proof", @content, "txt")
+    test "chunk text and vector are CIPHERTEXT at rest — Cloak-encrypted, not plaintext" do
+      {:ok, _} = Craft.ingest_document("Ciphertext Proof", @content, "txt")
 
-      # Read the RAW columns. A Cloak-encrypted column (as the per-user §4a
-      # op.embeddings uses) would read back as opaque bytea ciphertext; these
-      # read back as the plaintext span and a real pgvector literal.
-      {:ok, %{rows: [[chunk_text, embedding_text]]}} =
+      # Read the RAW columns. The owner ruled craft is CONFIDENTIAL IP, so — like
+      # the per-user §4a op.embeddings — these are Cloak AES-GCM bytea: the
+      # plaintext span and a real pgvector literal must NOT be recoverable from
+      # the stored bytes. (This is the inverse of the pre-amendment
+      # plaintext-readback assertion.)
+      {:ok, %{rows: [[raw_chunk, raw_embedding]]}} =
         Repo.query("""
-        SELECT chunk_text, embedding::text
+        SELECT chunk_text, embedding
         FROM op.craft_knowledge
-        WHERE source_title = 'Plaintext Proof'
+        WHERE source_title = 'Ciphertext Proof'
         LIMIT 1
         """)
 
-      assert is_binary(chunk_text)
-      assert chunk_text =~ "summer's day", "chunk text must be readable plaintext, not ciphertext"
+      assert is_binary(raw_chunk)
+      assert is_binary(raw_embedding)
 
-      assert String.starts_with?(embedding_text, "["),
-             "the embedding must be a real plaintext vector, not encrypted bytea"
+      refute raw_chunk =~ "summer's day",
+             "chunk text must be ciphertext at rest, not readable plaintext"
+
+      refute String.printable?(raw_chunk),
+             "chunk text must be opaque Cloak ciphertext, not printable plaintext"
+
+      refute String.starts_with?(raw_embedding, "["),
+             "the embedding must be encrypted bytea, not a plaintext pgvector literal"
+
+      refute String.printable?(raw_embedding),
+             "the embedding must be opaque Cloak ciphertext, not a printable vector"
+
+      # Round-trip: the schema DECRYPTS both back to their true values, proving
+      # the raw bytes above really are the encrypted form of this content.
+      row =
+        Repo.one!(
+          from(c in CraftKnowledge, where: c.source_title == "Ciphertext Proof", limit: 1)
+        )
+
+      assert row.chunk_text =~ "summer's day"
+      assert length(row.embedding) == 1024
     end
 
     test "per-user erasure does NOT touch the shared craft store" do

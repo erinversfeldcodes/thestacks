@@ -11,11 +11,15 @@ defmodule Stacks.WritingAssistant.Craft do
       uses, and the chunks + vectors + citation metadata are stored in
       `op.craft_knowledge`. The original bytes are DISCARDED — never persisted.
 
-      ⛔ DATA CLASS — PLATFORM CONTENT, not per-user PII. There is no user scope
-      here (contrast `Corpus`, every function of which runs inside
+      ⛔ DATA CLASS — PLATFORM CONTENT, not per-user PII, but CONFIDENTIAL IP. There
+      is no user scope here (contrast `Corpus`, every function of which runs inside
       `Scope.with_user/2`): the store is shared by all, keyed to the platform,
-      stored in the clear, outside the per-user erasure and export paths. Writing
-      it is an owner-only act, gated at the controller.
+      outside the per-user erasure and export paths. Writing it is an owner-only
+      act, gated at the controller. The owner ruled craft content is CONFIDENTIAL
+      IP, so — mirroring the per-user corpus ingest — the chunk text and the
+      vector are Cloak-encrypted AT REST by the schema's encrypted field types
+      (`Stacks.EncryptedBinary` / `Stacks.EncryptedVector`); only the plaintext
+      citation metadata is stored in the clear.
 
       Re-ingesting a source (same `title`) REPLACES its chunks (delete-by-title,
       then insert), so ingest is idempotent and a revised craft source supersedes
@@ -40,8 +44,9 @@ defmodule Stacks.WritingAssistant.Craft do
 
   @doc """
       Ingest one craft document into the shared store: extract it on the CPU
-      front door, chunk + embed, and store the plaintext chunks + vectors +
-      citation metadata, replacing any the source (`title`) had before. `content`
+      front door, chunk + embed, and store the encrypted chunks + vectors and the
+      plaintext citation metadata, replacing any the source (`title`) had before.
+      `content`
       is the raw bytes; `format` is one of `supported_formats/0`. The bytes are
       not persisted. `opts` may carry `:source_ref` (a citation reference stored
       alongside each chunk). Returns
@@ -95,7 +100,10 @@ defmodule Stacks.WritingAssistant.Craft do
 
   # The fast DB writes for one ingest: replace the source's prior chunks, then
   # insert the fresh ones. The embed is already done, so no connection is held
-  # across it. NO Scope.with_user — this is shared platform content.
+  # across it. NO Scope.with_user — this is shared platform content. The schema's
+  # encrypted field types Cloak-encrypt chunk_text + the vector on write (the
+  # citation metadata stays plaintext); `values` is a plain float list and
+  # `chunk_text` a string, exactly as the per-user corpus ingest passes them.
   defp persist(title, source_ref, %{chunks: chunks, vectors: vectors, model: model}) do
     result =
       Repo.transaction(fn ->

@@ -1,7 +1,9 @@
 defmodule Stacks.WritingAssistant.CraftRetrievalTest do
   @moduledoc """
-      The SHARED craft retrieval arm (§4e) — the platform-scoped, plaintext
-      analogue of the per-user corpus retrieval. What is proven here:
+      The SHARED craft retrieval arm (§4e) — the platform-scoped analogue of the
+      per-user corpus retrieval. The craft vectors are Cloak-encrypted at rest
+      (confidential owner IP), so — like the per-user corpus — kNN runs in app
+      memory over the decrypted vectors, with no ANN index. What is proven here:
 
         * ranking — the nearest craft chunk comes first, with the CITATION
           metadata a craft-grounded turn links back to (source title/ref, span);
@@ -11,7 +13,7 @@ defmodule Stacks.WritingAssistant.CraftRetrievalTest do
           query, never to a user;
         * version — only same-version vectors are scored;
         * the `/embed` entrypoint — `retrieve/2` embeds the query on the shared
-          front door, then runs the same kNN.
+          front door, then runs the same in-app kNN.
   """
   use Core.DataCase, async: false
 

@@ -3,35 +3,39 @@ defmodule Stacks.WritingAssistant.CraftRetrieval do
       Retrieval over the SHARED craft-knowledge store (§4e) — the third grounding
       arm beside the per-user corpus (§4a) and the public web (§4c).
 
-      This is the PLATFORM-scoped, PLAINTEXT analogue of
-      `Stacks.WritingAssistant.Retrieval`. The per-user corpus is the most
-      sensitive text the platform holds, so its vectors are AES-GCM-encrypted and
-      kNN runs brute-force in application memory with no index. Craft content is
-      the opposite: shared, owner-curated writing-craft material, deliberately
-      identical for everyone and stored in the clear. So there is:
+      The owner ruled craft content is CONFIDENTIAL IP, so this store is encrypted
+      at rest exactly like the per-user corpus (§4b.2): the vector and chunk text
+      are Cloak AES-GCM-encrypted. An ANN index over ciphertext buys nothing, so —
+      mirroring `Stacks.WritingAssistant.Retrieval` — kNN runs BRUTE-FORCE in
+      application memory: a query decrypts the craft candidate vectors, scores each
+      against the query vector by cosine similarity, keeps the top k, and only
+      those survivors then have their chunk text decrypted for prompt assembly.
+
+      It stays PLATFORM-scoped — the opposite of the per-user corpus on that axis:
 
         * NO user scope — a craft query is the same for every author; one user's
           query can never reach another user's data because there is no user data
-          here, only shared platform content.
-        * a persistent HNSW index — the vectors are plaintext (there is no at-rest
-          objection to an index over published-for-all content), so this scores
-          the query against `op.craft_knowledge` with pgvector's cosine-distance
-          operator, which uses `craft_knowledge_embedding_hnsw_idx`, rather than
-          decrypting and brute-forcing in memory.
+          here, only shared (encrypted) platform content.
+        * encryption is for the OWNER'S IP AT REST, not per-user privacy — the
+          store is outside the per-user erasure path and a user's export.
 
       A retrieved chunk carries the CITATION METADATA a craft-grounded turn links
-      back to (`source_title`, `source_ref`, span provenance): craft is platform
-      content, so — unlike the private corpus — the cited span may be shown to the
-      reader. The on-subject floor (`craft_subject_floor/0`) keeps an off-topic
-      craft chunk from grounding every turn, the same precision posture the public
-      arm holds.
+      back to (`source_title`, `source_ref`, span provenance), which is stored in
+      the CLEAR: craft is platform content, so — unlike a reader's private corpus —
+      the cited span may be shown to the reader. The on-subject floor
+      (`craft_subject_floor/0`) keeps an off-topic craft chunk from grounding every
+      turn, the same precision posture the public arm holds.
+
+      The trade (as §4b.2 for the per-user corpus): in-app kNN brute-forces the
+      whole craft library per query — fine for a bounded owner library, a scale
+      concern to revisit (ANN-on-quantized, the recorded fallback) if it grows
+      large.
 
       `embedding_version` is an exact-match filter: vectors produced by different
       model versions are not comparable, so only same-version rows are scored.
   """
 
   import Ecto.Query
-  import Pgvector.Ecto.Query, only: [cosine_distance: 2]
 
   require Logger
 
@@ -86,11 +90,16 @@ defmodule Stacks.WritingAssistant.CraftRetrieval do
       Return the top craft chunks nearest `query_vector`, each with its citation
       metadata, dropping any below the on-subject floor.
 
+      The craft vectors are encrypted, so there is no ANN index to query: this
+      decrypts the same-version candidate vectors and scores them by cosine in app
+      memory (in-app kNN, mirroring the per-user corpus), then decrypts the chunk
+      text of the surviving top-k only.
+
       Options:
 
         * `:embedding_version` — only vectors of this version are scored
           (default #{@embedding_version}).
-        * `:k` — how many candidates to score before the floor (default #{@default_k}).
+        * `:k` — how many candidates to keep before the floor (default #{@default_k}).
         * `:floor` — override the on-subject cosine floor.
   """
   @spec retrieve_by_vector([float()], keyword()) :: [result()]
@@ -98,12 +107,32 @@ defmodule Stacks.WritingAssistant.CraftRetrieval do
     version = Keyword.get(opts, :embedding_version, @embedding_version)
     k = Keyword.get(opts, :k, @default_k)
     floor = Keyword.get(opts, :floor, craft_subject_floor())
-    qv = Pgvector.new(query_vector)
+
+    # Scoring pass: pull the same-version candidates and their vectors ONLY (the
+    # vector decrypts on load; chunk_text is NOT selected here, so it is not
+    # decrypted for every candidate). Score in memory and keep the top k.
+    scored =
+      CraftKnowledge
+      |> where([c], c.embedding_version == ^version)
+      |> select([c], %{id: c.id, embedding: c.embedding})
+      |> Repo.all()
+      |> Enum.map(fn %{id: id, embedding: vector} -> {id, cosine(query_vector, vector)} end)
+      |> Enum.sort_by(&elem(&1, 1), :desc)
+      |> Enum.take(k)
+
+    hydrate(scored, floor)
+  end
+
+  # Decrypt the chunk text and load the plaintext citation metadata for the
+  # surviving top-k only, then drop anything below the on-subject floor.
+  defp hydrate([], _floor), do: []
+
+  defp hydrate(scored, floor) do
+    ids = Enum.map(scored, &elem(&1, 0))
+    score_of = Map.new(scored)
 
     CraftKnowledge
-    |> where([c], c.embedding_version == ^version)
-    |> order_by([c], cosine_distance(c.embedding, ^qv))
-    |> limit(^k)
+    |> where([c], c.id in ^ids)
     |> select([c], %{
       id: c.id,
       source_title: c.source_title,
@@ -111,13 +140,10 @@ defmodule Stacks.WritingAssistant.CraftRetrieval do
       chunk_index: c.chunk_index,
       char_start: c.char_start,
       char_end: c.char_end,
-      chunk_text: c.chunk_text,
-      distance: cosine_distance(c.embedding, ^qv)
+      chunk_text: c.chunk_text
     })
     |> Repo.all()
-    |> Enum.map(fn %{distance: distance} = row ->
-      row |> Map.delete(:distance) |> Map.put(:score, 1.0 - distance)
-    end)
+    |> Enum.map(&Map.put(&1, :score, Map.fetch!(score_of, &1.id)))
     |> Enum.filter(&(&1.score >= floor))
     |> Enum.sort_by(& &1.score, :desc)
   end
@@ -134,5 +160,17 @@ defmodule Stacks.WritingAssistant.CraftRetrieval do
     e ->
       Logger.warning("craft retrieval embed failed, no craft grounding: #{Exception.message(e)}")
       :error
+  end
+
+  # Exact cosine similarity between two equal-length float lists, in app memory —
+  # the same brute-force scoring the per-user corpus uses over decrypted vectors.
+  defp cosine(a, b), do: cosine(a, b, 0.0, 0.0, 0.0)
+
+  defp cosine([x | xs], [y | ys], dot, norm_a, norm_b),
+    do: cosine(xs, ys, dot + x * y, norm_a + x * x, norm_b + y * y)
+
+  defp cosine([], [], dot, norm_a, norm_b) do
+    denom = :math.sqrt(norm_a) * :math.sqrt(norm_b)
+    if denom == 0.0, do: 0.0, else: dot / denom
   end
 end

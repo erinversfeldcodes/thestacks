@@ -5,21 +5,29 @@ defmodule Stacks.WritingAssistant.CraftKnowledge do
       Each row is one embedded chunk of a craft source, carrying the citation
       metadata a craft-grounded turn links back to.
 
-      HAND-WRITTEN, not proto.sync-generated: it carries the pgvector
-      `field :embedding, Pgvector.Ecto.Vector` column that proto cannot express.
-      There is deliberately NO proto message and NO proto/persisted.exs entry —
-      these rows are internal retrieval substrate, never serialised on the wire
-      (the ingest endpoint speaks ad-hoc JSON, like the §4a corpus import does).
-      Keep the fields in step with the migration by hand.
+      HAND-WRITTEN, not proto.sync-generated: it carries the Cloak-encrypted
+      `embedding` / `chunk_text` columns that proto cannot express. There is
+      deliberately NO proto message and NO proto/persisted.exs entry — these rows
+      are internal retrieval substrate, never serialised on the wire (the ingest
+      endpoint speaks ad-hoc JSON, like the §4a corpus import does). Keep the
+      fields in step with the migration by hand.
 
       ⛔ GDPR: SHARED, NON-personal PLATFORM CONTENT. There is deliberately NO
       user_id column — so erasure PRESERVES this table (a load-bearing invariant:
       `GDPR.Deletion.delete_user_data/1` reaches rows through the op.users FK
       graph, and this table has no edge to it) and it is absent from
-      `GDPR.Export` (it is not a user's data). Unlike the per-user §4a corpus in
-      op.embeddings, the vector and chunk text are stored in the CLEAR, exactly
-      like the shared op.book_content_chunks corpus — this is published-for-all
-      craft IP, not a reader's private PII.
+      `GDPR.Export` (it is not a user's data).
+
+      ⛔ CONFIDENTIAL IP — ENCRYPTED AT REST (amended 2026-12-11). The owner ruled
+      craft content is the owner's CONFIDENTIAL IP, so — mirroring the per-user
+      §4a op.embeddings — the vector (`Stacks.EncryptedVector`) and the chunk text
+      (`Stacks.EncryptedBinary`) are Cloak AES-GCM-encrypted at rest; a DB leak
+      yields ciphertext, not the craft content. This is confidentiality OF THE
+      OWNER'S IP, NOT per-user privacy: the table stays platform-scoped (no
+      user_id), outside the per-user erasure path and a user's export. Only the
+      citation metadata (`source_title` / `source_ref` / `chunk_index` /
+      `char_start` / `char_end`) stays PLAINTEXT — it is the citation shown to the
+      reader.
   """
 
   use Ecto.Schema
@@ -35,8 +43,8 @@ defmodule Stacks.WritingAssistant.CraftKnowledge do
     field :chunk_index, :integer
     field :char_start, :integer
     field :char_end, :integer
-    field :chunk_text, :string
-    field :embedding, Pgvector.Ecto.Vector
+    field :chunk_text, Stacks.EncryptedBinary
+    field :embedding, Stacks.EncryptedVector
     field :model, :string
     field :embedding_version, :integer
 
