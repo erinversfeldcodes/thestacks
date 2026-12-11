@@ -70,7 +70,7 @@ _hf_secret = modal.Secret.from_dict({"HF_TOKEN": os.environ.get("HF_TOKEN", "")}
     gpu="A100-40GB",
     volumes={ADAPTER_ROOT: adapters},
     secrets=[_hf_secret],
-    timeout=60 * 60,
+    timeout=60 * 60 * 6,  # up to 6h: large corpora train well past the old 60m cap
 )
 def train(
     sequences: list[str],
@@ -147,7 +147,7 @@ def train(
     gpu="A100-40GB",
     volumes={ADAPTER_ROOT: adapters},
     secrets=[_hf_secret],
-    timeout=60 * 30,
+    timeout=60 * 60 * 2,  # up to 2h: the ship-gate eval scales with corpus size too
 )
 def evaluate(
     adapter_dir: str,
