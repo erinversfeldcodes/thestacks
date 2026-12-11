@@ -47,6 +47,8 @@ From `apps/vision/`, with Modal configured (`modal token new` once):
 
 ```sh
 modal run app/lora/modal_app.py --docs-dir ./path/to/your/writing --user-id <you>
+# per-run knobs: --epochs N (default 1), --rank R (default 16) — lower = safer/cheaper.
+# long run? use `modal run --detach …` so a closed terminal can't kill it.
 ```
 
 It reads your `.txt`/`.md` files, holds **2 documents out** (never trained on, so
@@ -71,7 +73,7 @@ export them to text; the pipeline takes text in.
 | Where | Knob | Default | Note |
 |-------|------|---------|------|
 | `train()` | `base_model` | `meta-llama/Llama-3.1-8B-Instruct` | your chosen base |
-| `train()` | `rank` / `epochs` / `dropout` | `16` / `2` / `0.1` | the anti-memorisation mitigations — keep them low |
+| `train()` | `rank` / `epochs` / `dropout` | `16` / `1` / `0.1` | anti-memorisation mitigations; `--rank`/`--epochs` are CLI flags — keep them low |
 | `main()` | `holdout` | `2` | documents reserved as MIA non-members |
 | `prepare()` | `canary_count` / `canary_repeats` | `8` / `16` | 16× is the threshold the gate must prove safe |
 | `ShipThresholds` | canary `0.0`, extraction `50`, MIA `0.60` | — | the ship bar; tighten, don't loosen |
