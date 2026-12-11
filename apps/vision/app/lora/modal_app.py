@@ -42,12 +42,19 @@ ADAPTER_ROOT = "/adapters"
 
 app = modal.App("stacks-lora")
 
-image = modal.Image.debian_slim(python_version="3.12").pip_install(
-    "torch==2.5.1",
-    "transformers==4.46.3",
-    "peft==0.13.2",
-    "datasets==3.1.0",
-    "accelerate==1.1.1",
+image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install(
+        "torch==2.5.1",
+        "transformers==4.46.3",
+        "peft==0.13.2",
+        "datasets==3.1.0",
+        "accelerate==1.1.1",
+    )
+    # Mount this repo's `app` package into the container so the module-level
+    # `from app.lora...` imports below resolve on Modal (run `modal run` from
+    # apps/vision, where `app` is importable).
+    .add_local_python_source("app")
 )
 
 adapters = modal.Volume.from_name("stacks-lora-adapters", create_if_missing=True)
