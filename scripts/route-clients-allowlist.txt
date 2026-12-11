@@ -44,6 +44,7 @@
 /api/admin/users/by_id                          server-route-not-SPA: break-glass operator lookup when answering a support or subject request
 /api/admin/data_corrections                     server-route-not-SPA: the owner's reviewed-repair surface, deliberately HTTP-and-curl because a running stack has no shell
 /api/admin/data_corrections/:name/apply         server-route-not-SPA: same reviewed-repair surface; the targeted variant is the one the end-to-end suite drives
+/api/admin/craft-knowledge                      server-route-not-SPA: the owner curates the shared craft-knowledge corpus by uploading documents behind admin-owner MFA, an operator action driven by curl; there is no SPA screen for shared-corpus ingest
 
 # --- Partner integration: partners are the clients, and they are not us ---
 /api/partner/inventory                          server-route-not-SPA: partner systems push and read their own inventory with their own API key; data flows partner to platform only

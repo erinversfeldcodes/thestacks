@@ -26,6 +26,7 @@ in-scope POST /api/admin/auth/login
 in-scope POST /api/admin/auth/mfa/confirm
 in-scope POST /api/admin/auth/mfa/setup
 in-scope POST /api/admin/auth/verify_mfa
+in-scope POST /api/admin/craft-knowledge
 in-scope POST /api/admin/data_corrections/:name/apply
 in-scope POST /api/admin/data_corrections/:name/target
 in-scope POST /api/admin/degraded_accounts/restore

@@ -52,10 +52,13 @@ done
 # 99 → 100 / 89 → 90 earlier in 2026-12: DELETE /api/writing-assistant/sessions/:id,
 # the author's session-management delete, on that same authenticated+consent pipeline,
 # the other +1 each; the full move across the range is 99 → 101 / 89 → 91 (two routes).
-EXPECTED_STATE_CHANGING=101
+# 101 → 102 / 91 → 92 on 2026-12-11: POST /api/admin/craft-knowledge — the owner's
+# shared craft-knowledge ingest, on the :api pipeline (admin_owner), so it is a new
+# state-changing CSRF-in-scope route and both totals rise by one.
+EXPECTED_STATE_CHANGING=102
 EXPECTED_PARTNER=4
 EXPECTED_TEST_HELPERS=6
-EXPECTED_IN_SCOPE=91
+EXPECTED_IN_SCOPE=92
 
 MANIFEST="docs/csrf-scope.generated.md"
 MODE="${1:-check}"

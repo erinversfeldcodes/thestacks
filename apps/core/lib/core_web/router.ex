@@ -432,6 +432,9 @@ defmodule CoreWeb.Router do
     get "/invites", InviteAdminController, :index
     post "/invites", InviteAdminController, :create
     delete "/invites/:id", InviteAdminController, :delete
+    # Owner-only ingest for the SHARED craft-knowledge store (§4e):
+    # platform content, curated by the owner, that grounds every user's sessions.
+    post "/craft-knowledge", CraftKnowledgeAdminController, :create
   end
 
   scope "/api/admin", StacksWeb do
