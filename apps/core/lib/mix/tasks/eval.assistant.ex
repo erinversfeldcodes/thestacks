@@ -169,9 +169,13 @@ defmodule Mix.Tasks.Eval.Assistant do
     # (the chunks) for an own-writing turn.
     grounding = Map.get(turn, :grounding, [])
 
+    # Which arm the frozen sources stand for, so a frozen §4e craft turn is
+    # reproduced and scored AS craft (framed + cited that way), not as public.
+    # Absent → the pipeline's default (public) framing, as the §4c cases expect.
     case Assistant.respond(Ecto.UUID.generate(), turn.prompt,
            draft: draft,
-           grounding: grounding
+           grounding: grounding,
+           grounding_source: Map.get(turn, :source)
          ) do
       {:ok, result} ->
         scored = if grounding == [], do: turn.chunks, else: grounding

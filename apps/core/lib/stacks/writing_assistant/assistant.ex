@@ -29,6 +29,7 @@ defmodule Stacks.WritingAssistant.Assistant do
   alias Stacks.AI.{Budget, Client}
 
   alias Stacks.WritingAssistant.{
+    CraftRetrieval,
     OutputGate,
     PublicSources,
     Retrieval,
@@ -42,6 +43,10 @@ defmodule Stacks.WritingAssistant.Assistant do
   @model "bge-m3"
   @embedding_version 1
   @default_k 8
+  # The SHARED craft arm (§4e) complements the author's own corpus rather than
+  # replacing it, so it is retrieved alongside §4a and kept small — a few cited
+  # craft principles, never a flood that drowns the author's own voice.
+  @craft_k 3
   # The §4c generated-query public arm: at most this many per-subject search
   # queries, each capped at this many characters so a planned "query" is a
   # topical phrase, never a sentence lifted from the draft (the §4b leak cap).
@@ -100,6 +105,12 @@ defmodule Stacks.WritingAssistant.Assistant do
   # a public source now that the gray band no longer fires on faithful summaries.
   @abstain_public "I can point you to the public sources on this, but I won't quote them back at length — tell me what you're trying to work out and I'll help you think it through."
 
+  # §4e craft-grounding equivalent: the source is shared writing-craft material,
+  # so the abstain names that rather than "your prose" or "public sources".
+  # Reached only on a substantial verbatim lift of a craft source (the §4c
+  # never-verbatim gate applies to craft-grounded turns too).
+  @abstain_craft "I can point you to the craft principles that bear on this, but I won't quote them back at length — tell me what you're trying to work out and I'll help you think it through."
+
   # A proactive nudge is NOT a user message — the author has asked nothing. The
   # server frames a Socratic prompt from the draft and runs it through the SAME
   # gated respond/3 path (no ungated generation). The framing deliberately avoids
@@ -124,9 +135,19 @@ defmodule Stacks.WritingAssistant.Assistant do
           required(:spans) => [String.t()],
           optional(:refused) => atom(),
           optional(:grounded) => boolean(),
-          optional(:grounded_source) => :corpus | :public | :none,
+          optional(:grounded_source) => :corpus | :public | :craft | :none,
           optional(:public_sources) => [
             %{title: String.t(), url: String.t(), snippet: String.t()}
+          ],
+          optional(:craft_sources) => [
+            %{
+              source_title: String.t(),
+              source_ref: String.t() | nil,
+              chunk_index: integer() | nil,
+              char_start: integer() | nil,
+              char_end: integer() | nil,
+              snippet: String.t()
+            }
           ]
         }
 
@@ -293,7 +314,10 @@ defmodule Stacks.WritingAssistant.Assistant do
         # own, separate measurement, not something to tangle into the generation
         # score. An empty list means the draft alone grounds the turn (an own-writing
         # question answered from the draft, with no public search at all).
-        grounding = frozen_grounding(frozen)
+        # `:grounding_source` says which arm those frozen sources stand for (public
+        # by default, or `:craft` for the shared craft arm), so a frozen craft turn
+        # is framed and cited as craft, not as public.
+        grounding = frozen_grounding(frozen, Keyword.get(opts, :grounding_source))
 
         complete_gated(
           user_frame(grounding.context, draft, prompt),
@@ -309,14 +333,13 @@ defmodule Stacks.WritingAssistant.Assistant do
         # two books am I linking?" is answered by READING the draft. The embedder and
         # dialogue model are our own infra, so the draft never leaves (§4b). The
         # PUBLIC arm is NOT keyed on the draft; it stays keyed on `prompt`.
-        results = retrieve(user_id, draft || prompt, opts)
+        {spans, results, craft} = retrieve_all(user_id, draft || prompt, opts)
 
         # Record what the retrieval DID — span count, ids, scores, never the text or
         # query — persisted only inside a session; best-effort, never changes the turn.
         RetrievalLogger.record(Keyword.get(opts, :session_id), results)
 
-        spans = Enum.map(results, & &1.chunk_text)
-        grounding = ground(user_id, spans, draft, prompt, opts)
+        grounding = ground(user_id, spans, craft, draft, prompt, opts)
 
         complete_gated(
           user_frame(grounding.context, draft, prompt),
@@ -329,12 +352,36 @@ defmodule Stacks.WritingAssistant.Assistant do
   end
 
   # Build a grounding map from caller-supplied frozen texts (the eval's reproducible
-  # path). Empty → the draft alone grounds the turn. Non-empty → framed as public
-  # sources, exactly as a live public lookup would be, so the generation the eval
-  # measures matches what a real public-grounded turn sees.
-  defp frozen_grounding([]), do: %{context: "", texts: [], source: :none, public_sources: []}
+  # path). Empty → the draft alone grounds the turn. Non-empty → framed as the arm
+  # the caller names, exactly as a live lookup would be, so the generation the eval
+  # measures matches what a real grounded turn sees. The default arm is public.
+  defp frozen_grounding([], _source),
+    do: %{
+      context: "",
+      texts: [],
+      source: :none,
+      public_sources: [],
+      craft_texts: [],
+      craft_sources: []
+    }
 
-  defp frozen_grounding(texts) do
+  defp frozen_grounding(texts, :craft) do
+    sources =
+      texts
+      |> Enum.with_index(1)
+      |> Enum.map(fn {text, i} -> frozen_craft_source(text, i) end)
+
+    %{
+      context: craft_context(sources),
+      texts: [],
+      source: :craft,
+      public_sources: [],
+      craft_texts: texts,
+      craft_sources: Enum.map(sources, &craft_source/1)
+    }
+  end
+
+  defp frozen_grounding(texts, _source) do
     sources =
       texts
       |> Enum.with_index(1)
@@ -344,7 +391,20 @@ defmodule Stacks.WritingAssistant.Assistant do
       context: public_context(sources),
       texts: texts,
       source: :public,
-      public_sources: Enum.map(sources, &Map.take(&1, [:title, :url, :snippet]))
+      public_sources: Enum.map(sources, &Map.take(&1, [:title, :url, :snippet])),
+      craft_texts: [],
+      craft_sources: []
+    }
+  end
+
+  defp frozen_craft_source(text, i) do
+    %{
+      source_title: "craft source #{i}",
+      source_ref: nil,
+      chunk_index: i - 1,
+      char_start: nil,
+      char_end: nil,
+      chunk_text: text
     }
   end
 
@@ -366,7 +426,7 @@ defmodule Stacks.WritingAssistant.Assistant do
            user_id: user_id
          ) do
       {:ok, response} ->
-        case OutputGate.verbatim(response, grounding.texts, source: grounding.source) do
+        case verbatim_verdict(response, grounding) do
           {:block, :verbatim, _run} when attempts_left > 0 ->
             complete_gated(
               paraphrase_retry(user_content),
@@ -385,21 +445,51 @@ defmodule Stacks.WritingAssistant.Assistant do
     end
   end
 
+  # The never-verbatim gate over EVERY arm that grounded the turn. The primary
+  # arm (corpus or public) is checked under its own floor — the author's own
+  # prose keeps the strict gray band, public commentary the relaxed one — and the
+  # §4e craft text is checked under the public-style relaxed floor, since craft is
+  # published platform content the coach SUMMARISES and short-cites, not the
+  # author's private prose. A block on either arm blocks the turn.
+  defp verbatim_verdict(response, grounding) do
+    primary = OutputGate.verbatim(response, grounding.texts, source: grounding.source)
+    craft = OutputGate.verbatim(response, grounding.craft_texts, source: :craft)
+
+    case {primary, craft} do
+      {{:block, :verbatim, run}, _} -> {:block, :verbatim, run}
+      {_, {:block, :verbatim, run}} -> {:block, :verbatim, run}
+      _ -> :ok
+    end
+  end
+
   defp paraphrase_retry(frame) do
     frame <>
       "\n\n(Your previous reply reused wording from the material above. Rewrite it " <>
       "entirely in your own words — same substance, no borrowed phrases.)"
   end
 
-  # §4c three-state grounding. The author's own corpus (§4a) is PRIVILEGED: when
-  # it yields spans the turn grounds there and the public arm is never consulted.
-  # Only an empty corpus falls through to PUBLIC sources (fetched + extracted),
-  # and only an empty public result falls through to an honestly-ungrounded turn.
-  defp ground(_user_id, spans, _draft, _prompt, _opts) when spans != [] do
+  # The grounding BLEND (§4a + §4c + §4e). Three arms, never conflated:
+  #
+  #   * §4a the author's own CORPUS is PRIVILEGED — when it yields spans the turn
+  #     grounds there and the public arm is never consulted; this is the arm that
+  #     earns the "your corpus" badge.
+  #   * §4c PUBLIC sources ground the turn only when the corpus is empty.
+  #   * §4e the SHARED CRAFT arm is a COMPLEMENT, not a replacement: it is folded
+  #     in ALONGSIDE whichever primary arm bore (or stands on its own when neither
+  #     did), cited by source, so the coach grounds advice in shared writing-craft
+  #     knowledge for EVERY user without displacing the author's own voice.
+  defp ground(user_id, spans, craft, draft, prompt, opts) do
+    user_id
+    |> primary_grounding(spans, draft, prompt, opts)
+    |> fold_craft(craft)
+  end
+
+  # §4a/§4c: the privileged corpus, else the public arm, else ungrounded.
+  defp primary_grounding(_user_id, spans, _draft, _prompt, _opts) when spans != [] do
     %{context: corpus_context(spans), texts: spans, source: :corpus, public_sources: []}
   end
 
-  defp ground(user_id, _spans, draft, prompt, opts) do
+  defp primary_grounding(user_id, _spans, draft, prompt, opts) do
     queries = plan_public_queries(user_id, draft, prompt)
 
     case PublicSources.retrieve_multi(queries, opts) do
@@ -416,6 +506,24 @@ defmodule Stacks.WritingAssistant.Assistant do
           public_sources: Enum.map(grounded, &Map.take(&1, [:title, :url, :snippet]))
         }
     end
+  end
+
+  # Fold the SHARED craft arm (§4e) into whatever the primary arm produced. Craft
+  # never displaces the author's own corpus: its text is APPENDED to the grounding
+  # (so the model can draw on it and cite it) and its citations ride alongside the
+  # primary sources. When neither corpus nor public bore, a craft hit still
+  # grounds the turn (`source: :craft`) rather than leaving it honestly ungrounded.
+  defp fold_craft(primary, []),
+    do: Map.merge(primary, %{craft_texts: [], craft_sources: []})
+
+  defp fold_craft(primary, craft) do
+    source = if primary.source == :none, do: :craft, else: primary.source
+
+    %{primary | context: primary.context <> craft_context(craft), source: source}
+    |> Map.merge(%{
+      craft_texts: Enum.map(craft, & &1.chunk_text),
+      craft_sources: Enum.map(craft, &craft_source/1)
+    })
   end
 
   # Keep only fetched public sources that name one of the draft's distinctive
@@ -702,16 +810,30 @@ defmodule Stacks.WritingAssistant.Assistant do
   # untouched by this seam.
   defp dialogue_client, do: Application.get_env(:core, :dialogue_client)
 
-  defp retrieve(user_id, prompt, opts) do
-    case embed_query(prompt) do
+  # Embed the query ONCE and ground every retrieval arm from that vector — the
+  # per-user corpus (§4a) and the shared craft store (§4e) use the same bge-m3
+  # embedding, so there is no reason to call the front door twice. Returns the
+  # corpus spans, the raw corpus results (for the retrieval log), and the craft
+  # chunks. An embed failure degrades to no retrieval, never a crash after the ack.
+  defp retrieve_all(user_id, query, opts) do
+    case embed_query(query) do
       {:ok, vector} ->
-        Retrieval.retrieve(user_id, vector,
-          embedding_version: @embedding_version,
-          k: Keyword.get(opts, :k, @default_k)
-        )
+        results =
+          Retrieval.retrieve(user_id, vector,
+            embedding_version: @embedding_version,
+            k: Keyword.get(opts, :k, @default_k)
+          )
+
+        craft =
+          CraftRetrieval.retrieve_by_vector(vector,
+            embedding_version: @embedding_version,
+            k: Keyword.get(opts, :craft_k, @craft_k)
+          )
+
+        {Enum.map(results, & &1.chunk_text), results, craft}
 
       :error ->
-        []
+        {[], [], []}
     end
   end
 
@@ -764,6 +886,42 @@ defmodule Stacks.WritingAssistant.Assistant do
       "not actually make:\n\n" <> body <> "\n\n"
   end
 
+  # The §4e SHARED craft sources, framed so the coach may ground advice in them
+  # and CITE them by title. These are TRUSTED platform content (not the untrusted
+  # public web), but the never-verbatim rule still holds: summarise and cite,
+  # never reproduce. Because a craft citation names its source, the cited span may
+  # be shown — contrast the author's own private corpus.
+  defp craft_context(sources) do
+    body =
+      sources
+      |> Enum.with_index(1)
+      |> Enum.map_join("\n\n", fn {source, i} ->
+        "[craft #{i}] #{source.source_title}#{craft_ref(source)}\n#{source.chunk_text}"
+      end)
+
+    "Passages from the platform's SHARED writing-craft knowledge — general " <>
+      "principles of good writing, the same for every author. Draw on them to " <>
+      "coach the author's craft, summarise in your own words (never reproduce " <>
+      "them verbatim), and CITE the source by name when you lean on one:\n\n" <>
+      body <> "\n\n"
+  end
+
+  defp craft_ref(%{source_ref: ref}) when is_binary(ref) and ref != "", do: " (#{ref})"
+  defp craft_ref(_), do: ""
+
+  # The cited craft source as it reaches the wire: the citation metadata plus the
+  # chunk as the shown snippet (craft is platform content — the span may be shown).
+  defp craft_source(source) do
+    %{
+      source_title: source.source_title,
+      source_ref: Map.get(source, :source_ref),
+      chunk_index: Map.get(source, :chunk_index),
+      char_start: Map.get(source, :char_start),
+      char_end: Map.get(source, :char_end),
+      snippet: source.chunk_text
+    }
+  end
+
   # The USER turn: the grounding the reply must stand on, the author's current
   # draft, and their actual message — nothing else. The coaching rules and the
   # "reply once" discipline live in the SYSTEM turn (`system_frame/0`), never
@@ -814,26 +972,36 @@ defmodule Stacks.WritingAssistant.Assistant do
        refused: :verbatim,
        grounded_source: grounding.source,
        public_sources: grounding.public_sources,
-       # The text the turn actually grounded on (corpus spans or fetched public
-       # body). Server-side only — `message_event/1` never puts it on the wire, so
-       # §4b holds — but the eval reads it to score faithfulness against what the
-       # pipeline really used, not a frozen golden fixture.
-       grounding_texts: grounding.texts
+       craft_sources: grounding.craft_sources,
+       # The text the turn actually grounded on (corpus spans, fetched public body,
+       # and/or shared craft chunks). Server-side only — `message_event/1` never
+       # puts the corpus/public BODY on the wire, so §4b holds — but the eval reads
+       # it to score faithfulness against what the pipeline really used.
+       grounding_texts: all_grounding_texts(grounding)
      }}
   end
 
   defp gate_result(:ok, response, spans, grounding) do
+    all_texts = all_grounding_texts(grounding)
+
     {:ok,
      %{
        response: response,
        spans: spans,
-       grounded: OutputGate.faithfulness(response, grounding.texts) == :ok,
+       grounded: OutputGate.faithfulness(response, all_texts) == :ok,
        grounded_source: grounding.source,
        public_sources: grounding.public_sources,
-       grounding_texts: grounding.texts
+       craft_sources: grounding.craft_sources,
+       grounding_texts: all_texts
      }}
   end
 
+  # Everything that grounded the turn — the primary arm's texts plus the shared
+  # craft chunks — so faithfulness is scored against ALL of it: a claim is
+  # faithful if it traces to the corpus, a public source, OR a craft principle.
+  defp all_grounding_texts(grounding), do: grounding.texts ++ grounding.craft_texts
+
   defp abstain_message(:public), do: @abstain_public
+  defp abstain_message(:craft), do: @abstain_craft
   defp abstain_message(_), do: @abstain
 end

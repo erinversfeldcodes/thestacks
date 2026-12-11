@@ -147,11 +147,14 @@ defmodule StacksWeb.BlogAssistantController do
       "spans" => result.spans,
       "refused" => result[:refused],
       "grounded" => result[:grounded],
-      # §4c: which arm grounded the turn (`corpus` / `public` / `none`) and, for a
-      # public-grounded turn, the cited sources (title + link + search snippet —
-      # never the fetched body) the UI renders Perplexity-style.
+      # §4c/§4e: which arm grounded the turn (`corpus` / `public` / `craft` /
+      # `none`), the public sources (title + link + search snippet — never the
+      # fetched body) the UI renders Perplexity-style, and the §4e SHARED craft
+      # citations (title + ref + the cited span — craft is platform content, so
+      # the span may be shown).
       "grounded_source" => result[:grounded_source],
-      "public_sources" => public_sources_json(result[:public_sources])
+      "public_sources" => public_sources_json(result[:public_sources]),
+      "craft_sources" => craft_sources_json(result[:craft_sources])
     }
   end
 
@@ -162,6 +165,14 @@ defmodule StacksWeb.BlogAssistantController do
   end
 
   defp public_sources_json(_), do: []
+
+  defp craft_sources_json(sources) when is_list(sources) do
+    Enum.map(sources, fn s ->
+      %{"source_title" => s.source_title, "source_ref" => s.source_ref, "snippet" => s.snippet}
+    end)
+  end
+
+  defp craft_sources_json(_), do: []
 
   defp sse(conn, event, data) do
     {:ok, conn} = chunk(conn, "event: #{event}\ndata: #{Jason.encode!(data)}\n\n")

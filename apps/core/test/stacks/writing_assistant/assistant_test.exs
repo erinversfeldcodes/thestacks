@@ -20,7 +20,15 @@ defmodule Stacks.WritingAssistant.AssistantTest do
   alias Core.Repo
   alias Stacks.AI.MockDialogueClient
   alias Stacks.Discovery.MockBraveClient
-  alias Stacks.WritingAssistant.{Assistant, Embedding, MockFetcher, RetrievalLog, TurnLog}
+
+  alias Stacks.WritingAssistant.{
+    Assistant,
+    CraftKnowledge,
+    Embedding,
+    MockFetcher,
+    RetrievalLog,
+    TurnLog
+  }
 
   # The seeded chunk's vector matches the mock /embed query vector (all 0.5), so
   # retrieval returns it as the nearest neighbour.
@@ -32,6 +40,22 @@ defmodule Stacks.WritingAssistant.AssistantTest do
       embedding: List.duplicate(0.5, 1024),
       chunk_text: text,
       chunk_index: 0,
+      model: "bge-m3",
+      embedding_version: 1
+    })
+  end
+
+  # A SHARED craft chunk (§4e) whose vector matches the mock /embed query vector,
+  # so the craft arm returns it. Platform content — no user scope.
+  defp seed_craft(title, text) do
+    Repo.insert!(%CraftKnowledge{
+      source_title: title,
+      source_ref: "ref:" <> title,
+      chunk_index: 0,
+      char_start: 0,
+      char_end: String.length(text),
+      chunk_text: text,
+      embedding: List.duplicate(0.5, 1024),
       model: "bge-m3",
       embedding_version: 1
     })
@@ -617,6 +641,108 @@ defmodule Stacks.WritingAssistant.AssistantTest do
 
       assert result.refused == :verbatim
       assert result.response =~ "won't reproduce"
+    end
+  end
+
+  describe "§4e shared craft-knowledge arm (the grounding blend)" do
+    test "craft folds in ALONGSIDE the author's own corpus, cited, without displacing it" do
+      user = insert(:user)
+      seed_chunk(user.id, "the moors were cold and misty at dawn")
+      seed_craft("On Writing Well", "strip each sentence to its cleanest components")
+
+      {:ok, result} = Assistant.respond(user.id, "How do I tighten this opening?")
+
+      # The corpus stays PRIVILEGED — it keeps the "your corpus" badge.
+      assert result.grounded_source == :corpus
+      assert "the moors were cold and misty at dawn" in result.spans
+
+      # And the shared craft principle rides alongside it, cited by source.
+      assert [%{source_title: "On Writing Well", source_ref: "ref:On Writing Well"} = craft] =
+               result.craft_sources
+
+      assert craft.snippet =~ "cleanest components"
+
+      # The craft passages reached the model, framed as shared craft knowledge.
+      {:complete, prompt, _opts} = List.last(MockDialogueClient.sent())
+      assert prompt =~ "SHARED writing-craft knowledge"
+      assert prompt =~ "cleanest components"
+      # corpus is still the privileged arm, so its framing is present too
+      assert prompt =~ "author's own corpus"
+    end
+
+    test "with no corpus and no public result, a craft hit grounds the turn (source :craft), cited" do
+      user = insert(:user)
+      MockBraveClient.put_response({:ok, []})
+      seed_craft("Bird by Bird", "take it bird by bird, one small assignment at a time")
+
+      {:ok, result} =
+        Assistant.respond(user.id, "I'm overwhelmed by the scope — how do I get started?")
+
+      assert result.grounded_source == :craft
+      assert result.spans == []
+      assert result.public_sources == []
+      assert [%{source_title: "Bird by Bird"}] = result.craft_sources
+    end
+
+    test "craft folds in ALONGSIDE a public-grounded turn" do
+      user = insert(:user)
+
+      MockBraveClient.put_response(
+        {:ok, [%{title: "On Debt — LRB", url: "https://93.184.216.34/debt", description: "d"}]}
+      )
+
+      MockFetcher.put("https://93.184.216.34/debt", {:ok, @review_html})
+      seed_craft("The Art of Fiction", "concrete detail earns the reader's trust")
+
+      {:ok, result} = Assistant.respond(user.id, "Help me think through my essay on debt.")
+
+      # public stays the primary badge; craft is an additional citation
+      assert result.grounded_source == :public
+      assert [%{title: "On Debt — LRB"}] = result.public_sources
+      assert [%{source_title: "The Art of Fiction"}] = result.craft_sources
+    end
+
+    test "with no craft content ingested, a turn carries no craft citation (not fabricated)" do
+      user = insert(:user)
+      seed_chunk(user.id, "the moors were cold and misty at dawn")
+
+      {:ok, result} = Assistant.respond(user.id, "What were the moors like?")
+
+      assert result.grounded_source == :corpus
+      assert result.craft_sources == []
+    end
+
+    test "a craft source reproduced verbatim at length abstains (the never-verbatim gate covers craft)" do
+      user = insert(:user)
+      # No corpus and no public result, so the turn grounds only on craft.
+      MockBraveClient.put_response({:ok, []})
+
+      # Long enough to clear the hard copyright threshold (a craft source keeps the
+      # relaxed, public-style floor, so only a substantial verbatim lift is blocked).
+      principle =
+        "Writing improves in direct ratio to the number of things you can keep out of it that " <>
+          "have no business being there, and the surest way to find those intruding words is to " <>
+          "read every single sentence of your draft slowly and aloud, again and again, until the " <>
+          "ear itself finally catches the clutter that the impatient eye had skimmed straight " <>
+          "past without ever once stopping to notice it was there at all."
+
+      seed_craft("On Craft", principle)
+
+      # The model parrots the craft passage verbatim; the gate must block it exactly
+      # as it blocks a verbatim lift of the author's own prose or a public source.
+      # The first dialogue call is the public arm's query planning; the generation
+      # call and its one retry both reproduce the craft passage, so the turn abstains.
+      MockDialogueClient.put_responses([
+        {:ok, "editing principle"},
+        {:ok, principle},
+        {:ok, principle}
+      ])
+
+      {:ok, result} =
+        Assistant.respond(user.id, "What is one principle I should hold onto while editing?")
+
+      assert result.refused == :verbatim
+      assert result.grounded_source == :craft
     end
   end
 end

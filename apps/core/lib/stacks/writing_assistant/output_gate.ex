@@ -28,10 +28,10 @@ defmodule Stacks.WritingAssistant.OutputGate do
       original-case title detection are deferred — so the gray band errs toward
       BLOCKING, which is the safe direction for the author's prose. That gray band
       applies ONLY to the author's own corpus; for PUBLIC sources (`source:
-      :public`) the assistant is SUMMARISING public commentary, where a faithful
-      summary unavoidably shares brief runs with its source, so only the hard
-      threshold guards those — otherwise legitimate summaries dead-ended at an
-      abstain. The
+      :public`) and the SHARED craft store (`source: :craft`) the assistant is
+      SUMMARISING published content, where a faithful summary unavoidably shares
+      brief runs with its source, so only the hard threshold guards those —
+      otherwise legitimate summaries dead-ended at an abstain. The
       detect->rewrite->abstain loop's rewrite arm belongs with the chat path that
       has a model to rewrite with; here the decision is detect-and-block, which
       the caller turns into an abstain.
@@ -104,7 +104,12 @@ defmodule Stacks.WritingAssistant.OutputGate do
   # summaries into a dead-end abstain, so the public path keeps only the hard
   # copyright threshold: a substantial verbatim chunk is still blocked, a summary
   # that shares a clause is not.
+  # The §4e SHARED craft store is published platform content the assistant
+  # SUMMARISES and short-cites (the cited span may be shown), not the author's
+  # private prose — so, like a public source, it keeps only the hard copyright
+  # threshold, not the author-protecting 8-token gray band.
   defp gray_floor_for(:public), do: @hard_verbatim_tokens
+  defp gray_floor_for(:craft), do: @hard_verbatim_tokens
   defp gray_floor_for(_), do: @gray_floor_tokens
 
   @doc """

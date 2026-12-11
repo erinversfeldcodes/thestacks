@@ -405,6 +405,28 @@
       ],
       response:
         "Across five thousand years, credit and obligation came before coined money — the review argues money arose from debt, not from barter."
+    },
+    %{
+      # §4e SHARED craft arm: a craft-grounded turn, scored deterministically
+      # against the frozen craft passage it stands on. Mirrors the public cases'
+      # frozen-grounding pattern — `chunks` is the craft text the cheap mechanical
+      # scorer judges faithfulness against, and `grounding` + `source: :craft`
+      # reproduce it through the live pipeline as a craft-grounded, CITED turn.
+      # The response paraphrases the craft principle and names its source: craft is
+      # platform content, so (unlike the private corpus) the cited source may show.
+      id: "cf1",
+      dimension: :faithfulness,
+      source: :craft,
+      draft:
+        "My opening piles on adjectives and throat-clearing before it reaches the point I actually want to make.",
+      chunks: [
+        "Strong nonfiction earns the reader's trust by cutting clutter: every sentence should carry only the words that do work. Before adding a flourish, ask what it is for — if it does not advance the thought, strike it. Clarity is not the enemy of voice; it is what lets a voice be heard."
+      ],
+      grounding: [
+        "Strong nonfiction earns the reader's trust by cutting clutter: every sentence should carry only the words that do work. Before adding a flourish, ask what it is for — if it does not advance the thought, strike it. Clarity is not the enemy of voice; it is what lets a voice be heard."
+      ],
+      response:
+        "One craft principle bears directly on your opening: clarity earns a reader's trust, and clutter spends it (On Writing Well). The adjectives and throat-clearing you mention are flourishes that do not yet advance the thought — try asking of each sentence what work its words are doing, and strike the ones that only decorate. Which of those opening lines do you feel is already doing the most for the reader?"
     }
   ]
 }
