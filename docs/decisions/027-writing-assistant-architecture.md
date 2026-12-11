@@ -314,6 +314,16 @@ shared retrieval store, retrieved and CITED like any other grounding.
   in weights) is the rights-friendly one, and the §4c never-verbatim gate
   (`OutputGate.verbatim/3`) applies to craft-grounded turns too.
 
+**Amended 2026-12-11 — craft is the owner's CONFIDENTIAL IP.** The owner ruled the craft
+content is confidential IP, not merely shared-non-secret. This SUPERSEDES the "not
+Cloak-encrypted / plaintext like `op.book_content_chunks`" posture above: `op.craft_knowledge`
+IS encrypted at rest (`CLOAK` AES-GCM over `chunk_text` + the vector, mirroring §4b.2's
+per-user posture), so a DB breach reads ciphertext, not the craft content. Encryption forgoes
+the plaintext ANN index, so retrieval is in-app kNN over the decrypted craft vectors —
+acceptable for a bounded craft library, a scale concern to revisit if it grows large. It
+remains PLATFORM content (not per-user PII): still outside the per-user erasure path and a
+user's export; the confidentiality is about the owner's IP at rest, not per-user privacy.
+
 ## 5. Preconditions (no reader sees generated text before these exist)
 
 | Precondition | Story | State |
