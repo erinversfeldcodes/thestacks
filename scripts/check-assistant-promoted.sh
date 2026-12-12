@@ -31,4 +31,15 @@ if grep -qE '"placeholder"[[:space:]]*:[[:space:]]*true' "$BASELINE"; then
   exit 1
 fi
 
+# Anti-vacuity floor: a baseline that exists but records no scored dimension
+# (empty, truncated, or malformed JSON) carries no placeholder:true and would
+# otherwise fall through to the OK below having proven nothing — the same
+# empty-population-reads-as-a-pass shape the sibling gates refuse.
+dimensions_scored="$(grep -cE '"total"[[:space:]]*:' "$BASELINE" || true)"
+if [[ "$dimensions_scored" -lt 1 ]]; then
+  echo "FAIL: $BASELINE records no scored eval dimension — it is empty or malformed." >&2
+  echo "  A baseline that exists but scores nothing is not a promotion. This is a refusal, not a pass." >&2
+  exit 1
+fi
+
 echo "OK: the Writing Assistant eval baseline is promoted (not placeholder)."
