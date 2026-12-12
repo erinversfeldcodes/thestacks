@@ -10,8 +10,10 @@
 #   2. the craft-knowledge index in the branched Postgres (one Neon project for
 #      prod, a separate one for preview/staging).
 #
-# This is the deliberate, GATED, ATOMIC, REVERSIBLE step that crosses an artifact
-# from preview to prod:
+# This is the deliberate, GATED step that CLEARS an artifact to cross from preview
+# to prod. It VERIFIES the preconditions and PREPARES the promote; it does NOT
+# itself flip the adapter marker (that is the owner-run Modal step it prints — no
+# GPU spend and no marker write happen in this script):
 #
 #   (1) assert env-isolation — a prod promote resolves ONLY prod-scoped artifacts
 #       (the prod adapter subtree + the prod Neon project); it can never read a
@@ -21,11 +23,15 @@
 #   (3) run the live, judged eval and require MEETS-OR-EXCEEDS the recorded
 #       per-dimension baseline (a regression refuses promotion), via the same
 #       EVAL_ASSISTANT_REQUIRED switch the deploy uses;
-#   (4) atomically flip the prod adapter marker, keeping the previous adapter for
-#       an instant rollback; confirm the prod craft index is present.
+#   (4) PRINT the owner-run `modal run` adapter-flip command (this script does not
+#       execute it) and confirm the prod craft index is persistent Neon data.
 #
-# RAG-only (no adapter) is the safe default: if the privacy ship-gate did not
-# clear the adapter, the flip removes the marker and the base model serves.
+# RAG-only (no adapter) is the safe default: the owner-run flip writes the SHIPPED
+# marker only if the privacy ship-gate cleared the adapter, else it removes the
+# marker and the base model serves. The previous adapter is snapshotted by the
+# train step as a MANUAL rollback target (`restore_previous`) — there is no
+# automatic roll-back to previous weights; the automatic bad-promote path is the
+# marker removal above.
 #
 # Usage:
 #   scripts/promote-assistant-artifacts.sh --production        # promote to PROD (the owner's launch)
@@ -149,18 +155,23 @@ else
     fi
 fi
 
-# ── (4) atomic, reversible flip of the adapter + craft-index readiness ──────────
+# ── (4) the adapter flip is an OWNER-RUN Modal step — this script only PREPARES
+#        and PRINTS it ────────────────────────────────────────────────────────────
 #
-# The adapter flip is the Modal `promote` function: it writes the SHIPPED marker
+# The flip itself is the Modal `promote` function: it writes the SHIPPED marker
 # in THIS scope's subtree iff the privacy ship-gate cleared the adapter, else it
-# removes any marker (RAG-only). The previous adapter is kept by the train step's
-# snapshot, so a bad flip rolls back to the exact previous weights.
+# removes any marker (RAG-only). This script does NOT run it — it prints the exact
+# `modal run` invocation for the owner, so no GPU spend and no marker write happen
+# here. The previous adapter is snapshotted by the train step as a MANUAL rollback
+# target (`restore_previous`); the automatic bad-promote path is the marker
+# removal above (→ RAG-only), not an auto-restore of previous weights.
 echo ""
 if [[ -n "${MODAL_TOKEN_ID:-}" && -n "${MODAL_TOKEN_SECRET:-}" ]]; then
-    echo "==> Flipping the shared adapter marker (${SCOPE} subtree)..."
+    echo "==> Adapter flip (${SCOPE} subtree) — OWNER-RUN Modal step, printed here, not executed:"
     echo "    Run on your Modal account (writes the marker only if the ship-gate cleared it):"
     echo "      (cd apps/vision && ARTIFACT_SCOPE=${SCOPE} modal run app/lora/modal_app.py --corpus-dir <corpus> --scope ${SCOPE})"
-    echo "    Rollback: restore_previous on the ${SCOPE} subtree, or clear the SHIPPED marker to fall back to RAG-only."
+    echo "    Rollback: clear the SHIPPED marker to fall back to RAG-only (the automatic default), or run"
+    echo "              restore_previous on the ${SCOPE} subtree for the exact previous weights (a manual step)."
 else
     echo "SKIP: MODAL_TOKEN_ID/SECRET not set — the adapter flip is an owner-run Modal step."
     echo "      RAG-only (no adapter) remains the safe default until the marker is written."
@@ -171,4 +182,6 @@ echo "==> Craft index: it is persistent ${SCOPE} Postgres data, ingested via the
 echo "    A ${SCOPE} promote READS the ${SCOPE} Neon project's craft index; it is not re-embedded on deploy."
 
 echo ""
-echo "PASS: ${SCOPE} assistant-artifact promote completed (gated, scoped, reversible)."
+echo "PASS: ${SCOPE} assistant-artifact promote VERIFIED and PREPARED (eval-gated, scope-checked)."
+echo "      The adapter flip itself is the owner-run 'modal run' step printed above — not executed here;"
+echo "      RAG-only stays the default until that marker is written."

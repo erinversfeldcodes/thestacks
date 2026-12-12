@@ -881,7 +881,14 @@ print(urls[0] if urls else '')
                 # message greps the output the same way the vision gate does. A
                 # here-string, not a pipe, so an early match cannot return 141
                 # under pipefail and be misread as "could not run".
-                if grep -qiE "regress" <<< "$ASSISTANT_OUT"; then
+                # ⚠️ UPPERCASE-ONLY, mirroring the vision gate (REGRESSION|REGRESSED):
+                # the eval's incomplete-run message says "No regression is claimed"
+                # in lowercase, and a case-insensitive match would read THAT
+                # could-not-run message as a scored regression — the exact
+                # misattribution the uppercase spellings prevent. The two gates
+                # must stay identical so they cannot drift (this one lagged as
+                # `grep -qiE "regress"`, reopening the hazard from the other side).
+                if grep -qE "REGRESSION|REGRESSED" <<< "$ASSISTANT_OUT"; then
                     echo "FAIL deploy: the writing assistant regressed against its recorded per-dimension baseline — stopping before the core promote." >&2
                 else
                     echo "FAIL deploy: the writing-assistant eval COULD NOT RUN as a gate (exit $ASSISTANT_RC) — that is a broken gate, not a scored regression; see the output above. Stopping, because an unscored assistant must not roll forward under EVAL_ASSISTANT_REQUIRED." >&2

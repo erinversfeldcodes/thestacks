@@ -45,7 +45,12 @@ from app.lora.privacy_eval import (
     extraction_overlap,
     ship_decision,
 )
-from app.lora.promote import apply_ship_marker, scoped_shared_dir, snapshot_previous
+from app.lora.promote import (
+    SCOPES,
+    apply_ship_marker,
+    scoped_shared_dir,
+    snapshot_previous,
+)
 
 BASE_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 ADAPTER_ROOT = "/adapters"
@@ -141,9 +146,13 @@ def train(
     )
 
     out_dir = scoped_shared_dir(ADAPTER_ROOT, scope, SHARED_ADAPTER_ID)
-    # Keep the CURRENT blessed adapter as the rollback target BEFORE the new one
-    # overwrites it — a bad promote then rolls back to the exact previous weights,
-    # not only to RAG-only. On the cold-start first train there is nothing to keep.
+    # Keep the CURRENT blessed adapter as a MANUAL rollback target BEFORE the new
+    # one overwrites it, so the owner can later restore the exact previous weights
+    # with `restore_previous`. ⚠️ This is NOT the automatic bad-promote fallback:
+    # nothing auto-invokes restore_previous. A promote that fails the ship-gate is
+    # left RAG-only by `promote`'s marker removal (the wired, safe default); the
+    # snapshot is the owner's lever on top of that. On the cold-start first train
+    # there is nothing to keep.
     snapshot_previous(out_dir)
     args = TrainingArguments(
         output_dir=out_dir,
@@ -301,6 +310,16 @@ def main(
     `scope` selects the env subtree the adapter trains into and promotes within —
     `prod` (the owner's launch) or `preview` (a throwaway test train). The two are
     isolated: a `--scope preview` run can never flip the adapter prod serves."""
+    # Validate the scope HERE, before any `.remote` dispatch or GPU work, so a
+    # typo'd `--scope` fails in seconds rather than after a multi-hour train (the
+    # resolvers in `train`/`promote` also raise, but only once they are already on
+    # the GPU, deep into the run).
+    if scope not in SCOPES:
+        raise SystemExit(
+            f"unknown --scope {scope!r}; expected one of {SCOPES}. "
+            f"Refused before any GPU work so a typo fails fast, not after a long train."
+        )
+
     public_docs = _read_docs(Path(corpus_dir) / "public")
     private_docs = _read_docs(Path(corpus_dir) / "private", required=False)
 

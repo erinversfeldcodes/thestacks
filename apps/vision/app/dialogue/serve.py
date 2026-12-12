@@ -222,8 +222,6 @@ class DialogueModel:
         not echo) and closes the assistant turn on ``<|eot_id|>``. ``stop_strings``
         is the belt to that end-of-turn braces — a stray turn label ends the
         generation even if a terminator token is missed."""
-        import os
-
         import torch
 
         # Clamp the requested window to the hard ceiling (defence in depth for a
@@ -232,10 +230,13 @@ class DialogueModel:
         max_new_tokens = max(1, min(max_new_tokens, _MAX_NEW_TOKENS_CEILING))
 
         model = self.model
-        # Resolve the adapter subtree for THIS deploy's scope (injected into the
-        # container env above). Prod reads `/adapters/prod/shared`; a preview reads
-        # `/adapters/preview/shared`. Prod never forms the preview path.
-        shared_dir = _scoped_shared_dir(os.environ.get("ARTIFACT_SCOPE", "prod"))
+        # Resolve the adapter subtree for THIS deploy's scope. Use the module-level
+        # ARTIFACT_SCOPE, which was read from the injected container env AND
+        # validated against SCOPES at import — not a fresh `os.environ.get` here,
+        # which would re-read the same value unvalidated and could silently diverge
+        # from the one the module already checked. Prod reads `/adapters/prod/shared`;
+        # a preview reads `/adapters/preview/shared`. Prod never forms the preview path.
+        shared_dir = _scoped_shared_dir(ARTIFACT_SCOPE)
         if os.path.exists(f"{shared_dir}/{SHIPPED_MARKER}"):
             from peft import PeftModel
 

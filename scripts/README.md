@@ -31,7 +31,7 @@ in code by" and check it before relying on it.
 | `scripts/characterise/vision-cost-decomposition.py` | `scripts/characterise/billing-decompose.py` | Cost and latency decomposition over repeated vision-eval runs. |
 | `scripts/characterise/visual-recall.py` | _manual: Measures recall@k of the cover/spine embedding index as a candidate generator over a reader's own small library. Deliberately manual: an eval needing the characterisation corpus and GPU embeddings, whose recall number a human weighs when tuning the cascade rather than a pass/fail gate._ | Recall@k of a cover/spine embedding index over the reader's OWN library. |
 | `scripts/check-api-only-is-skipped.sh` | `scripts/lint-elixir.sh`, `test/platform/api_only_is_skipped_test.sh` | An api_only field must also be skipped by its message's JSON serializer. |
-| `scripts/check-assistant-promoted.sh` | `scripts/promote-assistant-artifacts.sh` |  |
+| `scripts/check-assistant-promoted.sh` | `scripts/promote-assistant-artifacts.sh`, `test/platform/check_assistant_promoted_test.sh` |  |
 | `scripts/check-axis-coverage.sh` | `.github/workflows/ci.yml`, `scripts/ci.sh`, `test/platform/axis_coverage_test.sh` | check-axis-coverage.sh — every changed file of RUNNING CODE must belong to a |
 | `scripts/check-book-adapter-coverage.sh` | `scripts/lint-elm.sh`, `test/platform/book_adapter_coverage_test.sh` | A hand-written adapter that is narrower than its payload loses fields in |
 | `scripts/check-breaking-suppressions-are-spent.sh` | `.github/workflows/suppression-expiry.yml`, `scripts/lint-proto.sh`, `test/platform/breaking_suppressions_test.sh`, `test/platform/guard_unbypassable_test.sh` | A `buf breaking` suppression that suppresses nothing must fail the build. |
@@ -139,7 +139,7 @@ in code by" and check it before relying on it.
 | `scripts/parse-rollback-output.sh` | `.github/actions/rollback-production/action.yml`, `test/platform/parse_rollback_output_test.sh` |  |
 | `scripts/preflight-resolver-health.sh` | `.github/workflows/ci.yml`, `.github/workflows/deploy-production.yml`, `scripts/deploy-stack.sh` |  |
 | `scripts/probe-production.sh` | `.github/actions/check-slo-gate/action.yml`, `.github/workflows/deploy-production.yml`, `scripts/check-slo-gate.sh`, `test/platform/deploy_stack_prod_posture_execution_test.sh` … |  |
-| `scripts/promote-assistant-artifacts.sh` | `justfile` |  |
+| `scripts/promote-assistant-artifacts.sh` | `justfile`, `test/platform/promote_assistant_isolation_test.sh` |  |
 | `scripts/push_billing_metrics.py` | `.github/workflows/refresh-billing-metrics.yml` | Compute month-to-date provider costs from the same inputs the providers |
 | `scripts/regen-proto.sh` | `justfile`, `scripts/bootstrap-worktree.sh` |  |
 | `scripts/rollback-production.sh` | `.github/actions/rollback-production/action.yml`, `.github/workflows/deploy-production.yml`, `test/platform/deploy_production_workflow_test.sh`, `test/platform/deploy_stack_eval_prereq_test.sh` … |  |

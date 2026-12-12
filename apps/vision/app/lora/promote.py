@@ -31,8 +31,13 @@ SHIPPED_MARKER = "SHIPPED"
 # load, the preview one. `test_lora_promote.py` pins the two resolvers together.
 SCOPES = ("prod", "preview")
 
-# Kept beside a blessed adapter when a NEW one is promoted over it, so a bad
-# promote rolls back to the exact previous weights rather than only to RAG-only.
+# Kept beside a blessed adapter when a NEW one is promoted over it, as the target
+# for a MANUAL rollback (`restore_previous`) to the exact previous weights. This
+# is NOT the automatic bad-promote fallback: nothing in production auto-invokes
+# restore_previous. An adapter that fails the ship-gate is demoted by
+# `apply_ship_marker(dir, False)` — the marker is removed and serving falls back
+# to RAG-only, which is the wired, safe default. The snapshot is the owner's
+# manual lever on top of that, not the automatic path.
 PREVIOUS_SUFFIX = ".previous"
 
 
@@ -50,11 +55,13 @@ def scoped_shared_dir(adapter_root: str | Path, scope: str, adapter_id: str) -> 
 
 
 def snapshot_previous(adapter_dir: str | Path) -> str | None:
-    """Keep the CURRENT blessed adapter as the rollback target before a new one
-    overwrites it. Copies `<adapter_dir>` to `<adapter_dir>.previous` (replacing
-    any older snapshot). Returns the snapshot path, or None when there is nothing
-    yet to keep (the cold-start first promote). Pure filesystem — unit-testable
-    without a GPU or a volume."""
+    """Keep the CURRENT blessed adapter as a MANUAL rollback target before a new
+    one overwrites it. Copies `<adapter_dir>` to `<adapter_dir>.previous`
+    (replacing any older snapshot). Returns the snapshot path, or None when there
+    is nothing yet to keep (the cold-start first promote). Pure filesystem —
+    unit-testable without a GPU or a volume. Wired in `train`; the restore side
+    (`restore_previous`) is an owner-run lever, not the automatic bad-promote
+    path (that is marker removal → RAG-only)."""
     src = Path(adapter_dir)
     if not src.is_dir():
         return None
@@ -66,10 +73,13 @@ def snapshot_previous(adapter_dir: str | Path) -> str | None:
 
 
 def restore_previous(adapter_dir: str | Path) -> bool:
-    """Roll back to the kept previous adapter: replace `<adapter_dir>` with the
-    contents of `<adapter_dir>.previous`. Returns whether a rollback happened
-    (False when no snapshot exists — the caller then falls back to RAG-only by
-    clearing the SHIPPED marker). Pure filesystem — unit-testable."""
+    """MANUAL rollback helper: replace `<adapter_dir>` with the contents of
+    `<adapter_dir>.previous`. Returns whether a rollback happened (False when no
+    snapshot exists). ⚠️ This has NO automatic production caller — it is an
+    owner-run lever for restoring the exact previous weights. The automatic
+    bad-promote fallback is NOT this; it is `apply_ship_marker(dir, False)`
+    removing the marker so serving reverts to RAG-only. Pure filesystem —
+    unit-testable."""
     dst = Path(adapter_dir)
     prev = Path(f"{dst}{PREVIOUS_SUFFIX}")
     if not prev.is_dir():

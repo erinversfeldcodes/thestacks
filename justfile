@@ -306,10 +306,12 @@ eval-vision URL="" *ARGS:
     # invocation from.
     @VISION_SERVICE_URL="{{ if URL == "" { env_var_or_default("VISION_SERVICE_URL", "") } else { URL } }}" just run mix eval.vision {{ARGS}}
 
-# Promote the writing-assistant data artifacts (shared voice adapter + craft
-# index) from preview to prod: a gated, atomic, reversible step, decoupled from
-# the code deploy. Prod resolves ONLY prod-scoped artifacts; the eval must
-# meet-or-exceed the recorded baseline; the previous adapter is kept for rollback.
+# Verify and PREPARE the writing-assistant data-artifact promote (shared voice
+# adapter + craft index) from preview to prod: a gated step, decoupled from the
+# code deploy. Prod resolves ONLY prod-scoped artifacts; the eval must meet-or-
+# exceed the recorded baseline. The adapter flip itself is the owner-run `modal
+# run` step this prints — not executed here; the previous adapter is snapshotted
+# as a MANUAL rollback target (no automatic roll-back to previous weights).
 #
 #   just promote-assistant --production         # the owner's launch promote
 #   just promote-assistant                      # rehearse against preview scope
