@@ -43,8 +43,22 @@ defmodule Core.Repo.Migrations.WritingAssistantSubstrateEncryptedAtRest do
     execute("SET LOCAL statement_timeout = '30s'")
 
     # --- op.embeddings: plaintext vector -> Cloak-encrypted, + item-0 substrate ---
-    execute("DROP INDEX IF EXISTS op.embeddings_embedding_hnsw_idx")
-    execute("ALTER TABLE op.embeddings DROP COLUMN embedding")
+    execute("""
+    -- op.embeddings is empty (no producer or retriever is built yet), so a plain
+    -- DROP takes ACCESS EXCLUSIVE on a zero-row table for a moment — no live
+    -- reader to block — and keeping it in-transaction preserves this migration's
+    -- rollback semantics (a CONCURRENTLY drop would force @disable_ddl_transaction).
+    -- squawk-ignore require-concurrent-index-deletion
+    DROP INDEX IF EXISTS op.embeddings_embedding_hnsw_idx
+    """)
+
+    execute("""
+    -- The plaintext vector column is re-added encrypted (bytea) in this same
+    -- migration; op.embeddings is empty so the drop carries no data and has no
+    -- N-1 reader (see @breaking_ok).
+    -- squawk-ignore ban-drop-column
+    ALTER TABLE op.embeddings DROP COLUMN embedding
+    """)
 
     alter table(:embeddings, prefix: "op") do
       # ⛔ Cloak-encrypted (bytea): the serialized float32 vector, AES-GCM, so a
