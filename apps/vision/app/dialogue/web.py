@@ -11,7 +11,7 @@ demand and lets it fall back to zero when the editing session ends.
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import logging
 
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
@@ -19,7 +19,14 @@ from pydantic import BaseModel
 
 from app.services.hmac_auth import verify_hmac
 
+logger = logging.getLogger(__name__)
+
 _DEFAULT_MAX_TOKENS = 256
+# A hard ceiling on the generation window a caller may request, mirrored on the
+# GPU method (serve.py). A caller asking for a huge window would otherwise make
+# one warm turn run long and bill for it; the front door clamps before dispatch.
+# Set above the core's coaching-answer window so a normal turn is never truncated.
+_MAX_TOKENS_CEILING = 1024
 
 # The GPU dispatch failed. 502 rather than 500: the front door is sound, the
 # upstream model (a separate scale-to-zero container) is what did not answer, so
@@ -106,6 +113,24 @@ async def _warmup() -> None:
     await model().ready.spawn.aio()
 
 
+async def _warmup_best_effort() -> None:
+    """Fire the GPU wake and swallow any dispatch failure — the author's real turn
+    wakes the model regardless — but LOG it. A warm-up that keeps failing (a
+    misconfigured app name, a Modal outage) is otherwise invisible: the front door
+    still answers 202 and the reader just silently pays every cold start."""
+    try:
+        await _warmup()
+    except Exception:
+        logger.warning("dialogue warmup dispatch suppressed", exc_info=True)
+
+
+def _clamp_max_tokens(requested: int) -> int:
+    """Bound the generation window a caller may request to `_MAX_TOKENS_CEILING`,
+    so one turn's cost and latency stay bounded. `max(1, …)` keeps a zero or
+    negative request from asking the model for no tokens at all."""
+    return max(1, min(requested, _MAX_TOKENS_CEILING))
+
+
 app = FastAPI(title="The Stacks Dialogue Service", version="0.1.0")
 
 
@@ -114,8 +139,7 @@ async def warmup() -> JSONResponse:
     """Wake the scale-to-zero GPU so a later turn is warm. HMAC-gated like
     `/respond`. Best-effort: a dispatch failure is swallowed — the author's real
     turn would wake the model anyway — and the body is always a 202 `warming`."""
-    with contextlib.suppress(Exception):
-        await _warmup()
+    await _warmup_best_effort()
     return JSONResponse(status_code=202, content={"status": "warming"})
 
 
@@ -137,7 +161,7 @@ async def respond(body: RespondRequest) -> RespondResponse | JSONResponse:
     """
     try:
         text = await asyncio.wait_for(
-            _complete(body.prompt, body.max_tokens, body.user_id, body.system),
+            _complete(body.prompt, _clamp_max_tokens(body.max_tokens), body.user_id, body.system),
             timeout=_WARMING_THRESHOLD_S,
         )
     except TimeoutError:
@@ -146,8 +170,7 @@ async def respond(body: RespondRequest) -> RespondResponse | JSONResponse:
         # container loading, and tell the caller it is WARMING with a retry
         # estimate — distinct from a hard failure, so the UI counts down instead
         # of showing an error.
-        with contextlib.suppress(Exception):
-            await _warmup()
+        await _warmup_best_effort()
         return JSONResponse(
             status_code=_WARMING_STATUS,
             content={"error": "warming", "retry_after_seconds": _COLD_START_ESTIMATE_S},

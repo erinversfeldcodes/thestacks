@@ -64,6 +64,21 @@ _GPU = os.environ.get("DIALOGUE_GPU", "A10G")
 _4BIT = _GPU == "T4" or os.environ.get("DIALOGUE_4BIT", "0") == "1"
 SHIPPED_MARKER = "SHIPPED"
 
+# A hard ceiling on one turn's generation length. The front door defaults the
+# window to a coaching-answer size, but a caller (or a future one) asking for a
+# much larger window would make a single warm turn run long and bill for it; the
+# GPU method clamps to this regardless, so cost and latency per turn are bounded.
+# Set above the core's coaching-answer window so a normal turn is never truncated.
+_MAX_NEW_TOKENS_CEILING = 1024
+
+# A per-call execution timeout on the GPU completion. Generation is already
+# bounded by the token ceiling above, so this guards a HUNG dispatch (a CUDA
+# stall, a wedged container) rather than a runaway decode: without it a stuck
+# call runs to Modal's much longer default, holding the GPU and billing. Chosen
+# generously so a cold weight-load plus a full capped generation completes well
+# within it; the HTTP front door enforces its own, shorter, warm-turn budget.
+_COMPLETE_TIMEOUT_S = 300
+
 # The app name is read from the environment so a preview deploy gets its OWN
 # dialogue app rather than overwriting the shared one — the same isolation the
 # vision app gets from `MODAL_APP_NAME`. The default is the production name, so
@@ -140,6 +155,9 @@ if _SNAPSHOT:
     # zero 60s later and making their first question pay a cold start. The tail
     # bills A10G while idle, so it is a few minutes, not a scheduled always-on.
     scaledown_window=300,
+    # Bound a hung GPU dispatch (see `_COMPLETE_TIMEOUT_S`): a stalled call is
+    # killed here rather than running to Modal's much longer default.
+    timeout=_COMPLETE_TIMEOUT_S,
     **_cls_kwargs,
 )
 class DialogueModel:
@@ -208,6 +226,11 @@ class DialogueModel:
 
         import torch
 
+        # Clamp the requested window to the hard ceiling (defence in depth for a
+        # direct caller — the front door clamps too). `max(1, …)` keeps a zero or
+        # negative request from asking the model for no tokens.
+        max_new_tokens = max(1, min(max_new_tokens, _MAX_NEW_TOKENS_CEILING))
+
         model = self.model
         # Resolve the adapter subtree for THIS deploy's scope (injected into the
         # container env above). Prod reads `/adapters/prod/shared`; a preview reads
@@ -267,7 +290,10 @@ _web_image = (
         "uvicorn[standard]==0.41.0",
         "pydantic==2.10.4",
         "pydantic-settings==2.7.1",
-        "modal>=0.73.0",
+        # Pinned exactly (not `>=`) so the web container's Modal client matches
+        # the version this repo deploys with (apps/vision/requirements.txt); a
+        # floating `>=` could pull a newer, drifted client into the front door.
+        "modal==1.5.5",
     )
     .add_local_dir(str(_APP_DIR), remote_path="/app/app")
 )

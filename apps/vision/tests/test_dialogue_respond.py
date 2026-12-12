@@ -14,13 +14,15 @@ raised 500.
 import asyncio
 import hashlib
 import hmac
+import logging
 import time
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import settings
-from app.dialogue.web import app
+from app.dialogue.web import _MAX_TOKENS_CEILING, app
 
 _PATH = "/respond"
 _REPLY = "A quiet shelf is still a library."
@@ -84,6 +86,44 @@ def test_respond_threads_the_system_turn_to_the_dispatch() -> None:
 
     assert resp.status_code == 200
     model.assert_awaited_once_with("link these two books", 256, None, "COACHING RULES")
+
+
+def test_respond_clamps_an_oversized_max_tokens_request_to_the_ceiling() -> None:
+    """A caller asking for a window larger than the ceiling is clamped before the
+    dispatch, so one turn's cost and latency stay bounded. The GPU method clamps
+    too (defence in depth), but the front door is where the core's request lands."""
+    with (
+        patch("app.dialogue.web._complete", new_callable=AsyncMock, return_value=_REPLY) as model,
+        TestClient(app) as client,
+    ):
+        resp = client.post(
+            _PATH,
+            json={"prompt": "hello", "max_tokens": 100_000},
+            headers=_make_header(),
+        )
+
+    assert resp.status_code == 200
+    model.assert_awaited_once_with("hello", _MAX_TOKENS_CEILING, None, None)
+
+
+def test_warmup_logs_and_swallows_a_dispatch_failure(caplog: pytest.LogCaptureFixture) -> None:
+    """A warm-up whose dispatch raises is still swallowed (202, best-effort — the
+    author's real turn wakes the model anyway) but the failure is LOGGED rather
+    than vanishing silently, so a persistently failing warm-up is visible."""
+    with (
+        patch(
+            "app.dialogue.web._warmup",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("dialogue app not found"),
+        ),
+        TestClient(app) as client,
+        caplog.at_level(logging.WARNING),
+    ):
+        resp = client.post("/warmup", headers=_make_header("/warmup"))
+
+    assert resp.status_code == 202
+    assert resp.json()["status"] == "warming"
+    assert any("warmup" in record.getMessage() for record in caplog.records)
 
 
 def test_respond_without_token_returns_401_and_never_dispatches() -> None:
