@@ -602,6 +602,16 @@ if ! vision_skipped && [[ -n "${MODAL_TOKEN_ID:-}" ]] && [[ -n "${MODAL_TOKEN_SE
         exit 1
     fi
 
+    # Fail fast on a missing Hugging Face token BEFORE anything is deployed. The
+    # dialogue base model (deployed below, in this same block) is HF-gated and
+    # cannot be baked without it. Checked here — ahead of the vision deploy and
+    # the secret sync — so a missing token aborts the whole stack deploy rather
+    # than leaving vision up with dialogue never deployed (a half-up stack).
+    if [[ -z "${HF_TOKEN_FOR_MODAL:-}" ]]; then
+        echo "FAIL deploy: no Hugging Face token (HUGGING_FACE_PREVIEW/PROD) in the environment — the gated dialogue base model cannot be baked" >&2
+        exit 1
+    fi
+
     echo ""
     echo "==> Syncing Modal secret 'thestacks-vision'..."
     MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}" \
@@ -662,10 +672,6 @@ print(urls[0] if urls else '')
     # there. The DIALOGUE_APP_NAME env isolates a preview's app from production's,
     # the same way MODAL_APP_NAME isolates vision.
     echo ""
-    if [[ -z "${HF_TOKEN_FOR_MODAL:-}" ]]; then
-        echo "FAIL deploy: no Hugging Face token (HUGGING_FACE_PREVIEW/PROD) in the environment — the gated dialogue base model cannot be baked" >&2
-        exit 1
-    fi
     echo "==> Deploying dialogue service to Modal (app: ${DIALOGUE_APP})..."
     _modal_deploy_dialogue_once() {
         DIALOGUE_APP_NAME="${DIALOGUE_APP}" \
