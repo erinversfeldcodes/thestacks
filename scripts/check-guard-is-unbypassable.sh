@@ -141,15 +141,28 @@ for path in PATHS:
 
     # A declared count legitimately lives inside a `<<'PY'` CODE heredoc (a gate's
     # own expected count), so declarations are found in the RAW source. A success
-    # exit, by contrast, is only a bypass when it is real shell code: one written
-    # as a HEREDOC FIXTURE — a gate's self-test showing `exit 0` — is data, so the
-    # exit scan runs over the source with shell DATA (comments, heredoc bodies,
-    # literal strings) blanked. The classifier emits line-for-line, so a line in
-    # the blanked source keeps its original number.
+    # exit, by contrast, is only a bypass when it is real code — so the exit scan
+    # runs over the source with DATA blanked: comments, literal strings, and the
+    # bodies of DATA heredocs (a fixture a gate writes to a file, a self-test
+    # showing `exit 0`). The classifier emits line-for-line, so a line in the
+    # blanked source keeps its original number.
+    #
+    # ⛔ `--scan-exec-heredocs`, AND LEAVING IT OFF IS THE DEFECT THIS GATE SHIPPED
+    # WITH. Almost every guard in this repository carries its real logic — the
+    # declared count AND its success-exit path alike — inside a `python3 - <<'PY'`
+    # body. Blanking every heredoc body wholesale (the old default) blanked that
+    # logic too, so a success exit planted ABOVE the declared count in a gate's
+    # own `<<'PY'` body was invisible here and this meta-gate passed over the exact
+    # defect it exists to catch. MEASURED: with the victim's declared count moved
+    # below its early `raise SystemExit(0)`, the gate still reported "OK: 32 of 32".
+    # The flag tells the classifier to treat an EXECUTABLE heredoc body (one piped
+    # to an interpreter) as code and blank only its comments/strings, while a DATA
+    # heredoc body stays blanked whole — so the planted bypass is now seen and a
+    # gate's fixture heredoc still is not.
     scan_src = src
     if path.endswith(".sh"):
         result = subprocess.run(
-            ["python3", "scripts/lib/blank-shell-data.py"],
+            ["python3", "scripts/lib/blank-shell-data.py", "--scan-exec-heredocs"],
             input=src,
             capture_output=True,
             text=True,
