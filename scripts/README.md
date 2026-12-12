@@ -38,7 +38,7 @@ in code by" and check it before relying on it.
 | `scripts/check-cli-stub-provenance.sh` | `scripts/lint-elixir.sh`, `test/platform/cli_stub_provenance_test.sh` | A stubbed CLI must say which real tool output it was copied from, and when. |
 | `scripts/check-component-dispatch.sh` | `scripts/lint-elm.sh`, `test/platform/gate_fail_closed_test.sh` | A component that exposes `update` is a component that expects to be driven. |
 | `scripts/check-csrf-clients.sh` | `scripts/lint-elixir.sh`, `test/platform/csrf_clients_gate_test.sh` | Every non-browser client that writes to our own API carries the CSRF proof. |
-| `scripts/check-csrf-scope.sh` | `scripts/lint-elixir.sh` | The CSRF counter's declared scope must match the router's actual population. |
+| `scripts/check-csrf-scope.sh` | `scripts/lib/blank-shell-data.py`, `scripts/lint-elixir.sh` | The CSRF counter's declared scope must match the router's actual population. |
 | `scripts/check-css-contrast.sh` | `scripts/lint-elm.sh`, `test/platform/gate_fail_closed_test.sh` | ⛔ THE STYLESHEET HAD NO CONTRAST GATE, AND A 3.81:1 TEXT COLOUR SHIPPED. |
 | `scripts/check-css-values.sh` | `scripts/lint-elm.sh`, `test/platform/gate_fail_closed_test.sh` |  |
 | `scripts/check-css.sh` | `scripts/lint-elm.sh`, `test/platform/gate_fail_closed_test.sh`, `test/platform/status_after_substitution_test.sh` |  |
