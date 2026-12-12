@@ -54,6 +54,7 @@ defmodule Mix.Tasks.Eval.Assistant do
 
     live? = opts[:live] || false
     judge? = opts[:judge] || false
+    assert_live_judged_if_required(opts[:record] || false, live?, judge?)
 
     # --live regenerates each turn's response through the REAL pipeline (retrieval
     # + the dialogue model), so the eval measures what the deployed assistant
@@ -213,35 +214,86 @@ defmodule Mix.Tasks.Eval.Assistant do
   defp gate(results, model) do
     case File.read(Application.app_dir(:core, @baseline_path)) do
       {:error, _} ->
-        Mix.raise(
-          "no baseline at #{@baseline_path}: nothing to compare against is not a pass. " <>
-            "Run `mix eval.assistant --record` first."
-        )
+        raise_gate(gate_decision(results, :no_baseline, model), model)
 
       {:ok, raw} ->
         baseline = Jason.decode!(raw)
-        check_model(baseline["model"], model)
-
-        case GoldenEval.compare(results, baseline["dimensions"]) do
-          :ok ->
-            Mix.shell().info("no per-dimension regression.")
-
-          {:regressed, dimensions} ->
-            Mix.raise(
-              "per-dimension regression in: #{Enum.map_join(dimensions, ", ", &to_string/1)}. " <>
-                "The gate refuses promotion."
-            )
-        end
+        raise_gate(gate_decision(results, baseline, model), model)
     end
   end
 
-  defp check_model(baseline_model, model) when baseline_model != model do
+  @doc """
+      The promotion verdict as a PURE decision, so the gate that decides whether
+      a candidate may ship is testable without a live service — the lesson
+      `eval.vision`'s own gate learned (`baseline_for/2` is public for the same
+      reason). Given this run's per-dimension `results`, the recorded `baseline`
+      (the decoded JSON map, or `:no_baseline` when none is on disk), and this
+      run's model stamp, it returns:
+
+        * `:ok` — meets-or-exceeds the baseline on every recorded dimension;
+        * `{:regressed, dims}` — one or more dimensions fell below baseline;
+        * `{:model_mismatch, recorded}` — the baseline was recorded under a
+          different model, so the two numbers are not comparable;
+        * `:no_baseline` — nothing to compare against, which is never a pass.
+
+      Only `:ok` clears the gate; `run/1` raises on everything else.
+  """
+  @spec gate_decision(map(), map() | :no_baseline, String.t()) ::
+          :ok | {:regressed, [atom()]} | {:model_mismatch, String.t() | nil} | :no_baseline
+  def gate_decision(_results, :no_baseline, _model), do: :no_baseline
+
+  def gate_decision(results, %{"model" => baseline_model} = baseline, model) do
+    if baseline_model != model do
+      {:model_mismatch, baseline_model}
+    else
+      GoldenEval.compare(results, baseline["dimensions"])
+    end
+  end
+
+  defp raise_gate(:ok, _model), do: Mix.shell().info("no per-dimension regression.")
+
+  defp raise_gate(:no_baseline, _model) do
     Mix.raise(
-      "baseline model mismatch: recorded for #{inspect(baseline_model)}, this run is " <>
-        "#{inspect(model)}. A run under a different model is not comparable — re-record " <>
-        "after a model swap."
+      "no baseline at #{@baseline_path}: nothing to compare against is not a pass. " <>
+        "Run `mix eval.assistant --record` first."
     )
   end
 
-  defp check_model(_same, _same2), do: :ok
+  defp raise_gate({:regressed, dimensions}, _model) do
+    Mix.raise(
+      "per-dimension regression in: #{Enum.map_join(dimensions, ", ", &to_string/1)}. " <>
+        "The gate refuses promotion."
+    )
+  end
+
+  defp raise_gate({:model_mismatch, recorded}, model) do
+    Mix.raise(
+      "baseline model mismatch: recorded for #{inspect(recorded)}, this run is " <>
+        "#{inspect(model)}. A run under a different model is not comparable — " <>
+        "re-record after a model swap."
+    )
+  end
+
+  defp required?, do: System.get_env("EVAL_ASSISTANT_REQUIRED") == "1"
+
+  # The hard-gate switch, mirroring `eval.vision`'s EVAL_VISION_REQUIRED. A local
+  # or CI run leaves it unset and scores whatever each turn carries (canned on the
+  # placeholder set) WITHOUT the run masquerading as a passed promotion gate. A
+  # promote/deploy sets it to "1", which turns a run that is NOT a real gate — a
+  # report-only run that regenerates nothing live or does not judge — into a hard
+  # failure, exactly as the vision gate turns an un-run eval into exit 1. A "the
+  # eval ran" that scored frozen or canned responses is not a measurement of the
+  # deployed assistant, so it must never clear the gate. (--record is exempt: it
+  # is how the first baseline is laid down.)
+  defp assert_live_judged_if_required(record?, live?, judge?) do
+    if required?() and not record? and not (live? and judge?) do
+      Mix.raise(
+        "EVAL_ASSISTANT_REQUIRED=1 but this is not a live judged run (live=#{live?}, " <>
+          "judge=#{judge?}). A promotion gate must score the DEPLOYED assistant through " <>
+          "the real pipeline with the judge, not a frozen or canned response — run " <>
+          "`mix eval.assistant --live --judge`. Refusing rather than passing a run that " <>
+          "measured nothing the reader will see."
+      )
+    end
+  end
 end

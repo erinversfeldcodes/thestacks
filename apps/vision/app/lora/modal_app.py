@@ -45,7 +45,7 @@ from app.lora.privacy_eval import (
     extraction_overlap,
     ship_decision,
 )
-from app.lora.promote import apply_ship_marker
+from app.lora.promote import apply_ship_marker, scoped_shared_dir, snapshot_previous
 
 BASE_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 ADAPTER_ROOT = "/adapters"
@@ -53,6 +53,13 @@ ADAPTER_ROOT = "/adapters"
 # The ONE shared platform adapter, served to every user. A fixed id (not a
 # user's) on the shared volume: the serve path and `promote` below agree on it.
 SHARED_ADAPTER_ID = "shared"
+
+# Default artifact scope when none is passed. The shared volume is one volume
+# across preview and prod, so the adapter lives under a per-scope subtree
+# (`scoped_shared_dir`): a preview train/promote writes ONLY `/adapters/preview`,
+# a prod one ONLY `/adapters/prod`. This is the writer half of the env-isolation
+# the dialogue server reads — neither can touch the other's blessed adapter.
+DEFAULT_SCOPE = "prod"
 
 app = modal.App("stacks-lora")
 
@@ -93,11 +100,12 @@ def train(
     epochs: int = 1,
     dropout: float = 0.1,
     learning_rate: float = 2e-4,
+    scope: str = DEFAULT_SCOPE,
 ) -> str:
     """Train the ONE shared platform LoRA adapter on the prepared sequences and
-    save it to the shared volume under the fixed SHARED id (not a user's). The
-    anti-memorisation mitigations are LOW rank, FEW epochs and DROPOUT here
-    (near-dup dedup already applied upstream)."""
+    save it to the shared volume under the fixed SHARED id (not a user's), in the
+    requested env `scope`'s subtree. The anti-memorisation mitigations are LOW
+    rank, FEW epochs and DROPOUT here (near-dup dedup already applied upstream)."""
     import torch
     from datasets import Dataset
     from peft import LoraConfig, get_peft_model
@@ -132,7 +140,11 @@ def train(
         tokenize, batched=True, remove_columns=["text"]
     )
 
-    out_dir = f"{ADAPTER_ROOT}/{SHARED_ADAPTER_ID}"
+    out_dir = scoped_shared_dir(ADAPTER_ROOT, scope, SHARED_ADAPTER_ID)
+    # Keep the CURRENT blessed adapter as the rollback target BEFORE the new one
+    # overwrites it — a bad promote then rolls back to the exact previous weights,
+    # not only to RAG-only. On the cold-start first train there is nothing to keep.
+    snapshot_previous(out_dir)
     args = TrainingArguments(
         output_dir=out_dir,
         num_train_epochs=epochs,
@@ -245,12 +257,13 @@ def evaluate(
 
 
 @app.function(image=image, volumes={ADAPTER_ROOT: adapters}, timeout=60 * 5)
-def promote(ship: bool) -> bool:
+def promote(ship: bool, scope: str = DEFAULT_SCOPE) -> bool:
     """Enforce the ship verdict at serving: write the SHIPPED marker beside the
-    SHARED adapter iff the gate cleared it, else remove any stale one. The marker
-    is the ONLY thing that lets the dialogue server load the adapter, so this is
-    where `ship_decision` grows teeth."""
-    shipped = apply_ship_marker(f"{ADAPTER_ROOT}/{SHARED_ADAPTER_ID}", ship)
+    SHARED adapter in the requested env `scope`'s subtree iff the gate cleared it,
+    else remove any stale one. The marker is the ONLY thing that lets the dialogue
+    server load the adapter, so this is where `ship_decision` grows teeth — and it
+    is scoped, so a preview promote can never flip the adapter prod serves."""
+    shipped = apply_ship_marker(scoped_shared_dir(ADAPTER_ROOT, scope, SHARED_ADAPTER_ID), ship)
     adapters.commit()
     return shipped
 
@@ -277,12 +290,17 @@ def main(
     rank: int = 16,
     dropout: float = 0.1,
     learning_rate: float = 2e-4,
+    scope: str = DEFAULT_SCOPE,
 ) -> None:
     """Orchestrate the SHARED-adapter pipeline. The corpus splits two ways:
     `corpus_dir/public/` (required) trains the voice and never enters the MIA;
     `corpus_dir/private/` (optional) is the owner's own writing, from which
     `holdout` documents are carved off as membership-inference NON-members (never
-    trained on). Prepare + train on the rest, run the ship-gate, print the verdict."""
+    trained on). Prepare + train on the rest, run the ship-gate, print the verdict.
+
+    `scope` selects the env subtree the adapter trains into and promotes within —
+    `prod` (the owner's launch) or `preview` (a throwaway test train). The two are
+    isolated: a `--scope preview` run can never flip the adapter prod serves."""
     public_docs = _read_docs(Path(corpus_dir) / "public")
     private_docs = _read_docs(Path(corpus_dir) / "private", required=False)
 
@@ -321,6 +339,7 @@ def main(
         rank=rank,
         dropout=dropout,
         learning_rate=learning_rate,
+        scope=scope,
     )
 
     # Canary prefixes are the first half of each planted canary; extraction uses
@@ -344,8 +363,9 @@ def main(
     print(json.dumps(result, indent=2))
 
     # A verdict only has teeth once it reaches serving: promote writes (or
-    # removes) the SHIPPED marker the dialogue server gates on.
-    shipped = promote.remote(bool(result["ship"]))
+    # removes) the SHIPPED marker the dialogue server gates on — in THIS run's
+    # scope, so a preview run promotes only within preview.
+    shipped = promote.remote(bool(result["ship"]), scope=scope)
     if result["ship"]:
         note = "SHIPPED marker written" if shipped else "WARNING: marker missing after write"
         print(f"\nSHIP: the shared adapter cleared the privacy gate ({note}); the dialogue")

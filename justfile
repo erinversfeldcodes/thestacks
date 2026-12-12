@@ -306,6 +306,17 @@ eval-vision URL="" *ARGS:
     # invocation from.
     @VISION_SERVICE_URL="{{ if URL == "" { env_var_or_default("VISION_SERVICE_URL", "") } else { URL } }}" just run mix eval.vision {{ARGS}}
 
+# Promote the writing-assistant data artifacts (shared voice adapter + craft
+# index) from preview to prod: a gated, atomic, reversible step, decoupled from
+# the code deploy. Prod resolves ONLY prod-scoped artifacts; the eval must
+# meet-or-exceed the recorded baseline; the previous adapter is kept for rollback.
+#
+#   just promote-assistant --production         # the owner's launch promote
+#   just promote-assistant                      # rehearse against preview scope
+#   just promote-assistant --production --check-isolation   # assertions only, no stack
+promote-assistant *ARGS:
+    @bash scripts/promote-assistant-artifacts.sh {{ARGS}}
+
 # Score the blog post-book association pass against its labelled corpus.
 #
 # ⛔ REPLAY BY DEFAULT — no provider, no GPU, no network. The corpus holds a

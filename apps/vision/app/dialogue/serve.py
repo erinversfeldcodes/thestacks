@@ -33,6 +33,29 @@ ADAPTER_ROOT = "/adapters"
 # silently keep a cleared adapter from ever serving.
 SHARED_ADAPTER_ID = "shared"
 
+# Env-isolation of the shared adapter. The volume is shared preview↔prod, so the
+# adapter lives under a per-scope subtree: prod serves ONLY `/adapters/prod/...`,
+# a preview train/promote writes ONLY `/adapters/preview/...`. Prod therefore can
+# never resolve, let alone load, a preview-built adapter — the boundary that did
+# not exist when both wrote `/adapters/shared`. The scope is a DEPLOY-TIME input
+# (the deploy sets it); it is injected into the GPU container's runtime env below
+# so `complete` reads the same value the deploy chose. Mirrors
+# `app.lora.promote.scoped_shared_dir`; `test_lora_promote.py` pins them together.
+SCOPES = ("prod", "preview")
+ARTIFACT_SCOPE = os.environ.get("ARTIFACT_SCOPE", "prod")
+if ARTIFACT_SCOPE not in SCOPES:
+    raise ValueError(f"unknown ARTIFACT_SCOPE {ARTIFACT_SCOPE!r}; expected one of {SCOPES}")
+
+
+def _scoped_shared_dir(scope: str) -> str:
+    """The shared adapter dir for one env scope: `/adapters/<scope>/shared`.
+    An unrecognised scope raises rather than falling back to prod — a typo that
+    resolved to prod would reopen the preview↔prod bleed this split closes."""
+    if scope not in SCOPES:
+        raise ValueError(f"unknown artifact scope {scope!r}; expected one of {SCOPES}")
+    return f"{ADAPTER_ROOT}/{scope}/{SHARED_ADAPTER_ID}"
+
+
 # GPU trial toggle (deploy-time). A10G runs the 8B in bf16 (the default). A T4 is
 # ~3x cheaper but Turing: no bf16, and 16 GB can't hold an fp16 8B plus its KV
 # cache — so a T4 deploy loads the 8B in 4-bit (nf4, fp16 compute), ~5-6 GB. This
@@ -103,7 +126,13 @@ if _SNAPSHOT:
     # The gated checkpoint is baked into the image, so a start needs no token for
     # the weights; the secret is kept here so the tokenizer/config paths can still
     # authenticate if a fetch is ever needed.
-    secrets=[_hf_secret],
+    #
+    # ARTIFACT_SCOPE is injected the same way DIALOGUE_APP_NAME reaches the web
+    # container: it is a DEPLOY-TIME value, absent from the GPU container's runtime
+    # env unless carried in. `complete` reads it at runtime to resolve the adapter
+    # subtree, so a prod deploy serves the prod adapter and a preview deploy the
+    # preview one — never the other's.
+    secrets=[_hf_secret, modal.Secret.from_dict({"ARTIFACT_SCOPE": ARTIFACT_SCOPE})],
     # Per-session demand wake, no keep-warm: min_containers stays 0 (nothing runs
     # between sessions). The blog editor fires a warm-up (`ready/0`) the moment an
     # author opens it, so the model is loading while they write; this idle tail
@@ -180,7 +209,10 @@ class DialogueModel:
         import torch
 
         model = self.model
-        shared_dir = f"{ADAPTER_ROOT}/{SHARED_ADAPTER_ID}"
+        # Resolve the adapter subtree for THIS deploy's scope (injected into the
+        # container env above). Prod reads `/adapters/prod/shared`; a preview reads
+        # `/adapters/preview/shared`. Prod never forms the preview path.
+        shared_dir = _scoped_shared_dir(os.environ.get("ARTIFACT_SCOPE", "prod"))
         if os.path.exists(f"{shared_dir}/{SHIPPED_MARKER}"):
             from peft import PeftModel
 

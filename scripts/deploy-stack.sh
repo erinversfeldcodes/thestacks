@@ -173,6 +173,11 @@ if [[ "$PROD_MODE" -eq 1 ]]; then
     MODAL_APP="${MODAL_APP:-thestacks-vision}"
     DIALOGUE_APP="${DIALOGUE_APP:-stacks-dialogue}"
     LLM_APP="${LLM_APP:-stacks-llm}"
+    # The shared LoRA adapter lives under a per-scope subtree of the shared Modal
+    # volume. Prod serves ONLY the prod subtree, so a preview-built adapter can
+    # never reach prod. This is passed to the dialogue deploy below; the serve
+    # code resolves `/adapters/prod/shared` from it.
+    ARTIFACT_SCOPE="prod"
     # The dialogue base model is HF-gated; the prod deploy bakes it with the prod token.
     HF_TOKEN_FOR_MODAL="${HUGGING_FACE_PROD:-}"
     PHX_HOST_VALUE="${PROD_PHX_HOST:-readinginthestacks.com}"
@@ -222,6 +227,9 @@ else
     # isolation `PREVIEW_MODAL_APP` gives the vision app.
     DIALOGUE_APP="stacks-dialogue-${PREVIEW_COMPONENT}"
     LLM_APP="stacks-llm-${PREVIEW_COMPONENT}"
+    # A preview trains/serves its adapter ONLY under the preview subtree of the
+    # shared volume, so it can never overwrite or be read as the prod adapter.
+    ARTIFACT_SCOPE="preview"
     # The dialogue base model is HF-gated; a preview bakes it with the preview token.
     HF_TOKEN_FOR_MODAL="${HUGGING_FACE_PREVIEW:-}"
     STACKS_E2E_TEST_HELPERS="1"
@@ -661,6 +669,7 @@ print(urls[0] if urls else '')
     echo "==> Deploying dialogue service to Modal (app: ${DIALOGUE_APP})..."
     _modal_deploy_dialogue_once() {
         DIALOGUE_APP_NAME="${DIALOGUE_APP}" \
+        ARTIFACT_SCOPE="${ARTIFACT_SCOPE}" \
         HF_TOKEN="${HF_TOKEN_FOR_MODAL}" \
         MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}" \
             "$MODAL_PYTHON" -m modal deploy "${REPO_ROOT}/apps/vision/app/dialogue/serve.py" 2>&1
@@ -828,21 +837,55 @@ print(urls[0] if urls else '')
 
     # Score the writing assistant through the LIVE pipeline — the deployed
     # dialogue model regenerates each golden draft and the Modal judge grades the
-    # answers. REPORT-ONLY for now: no live+judge baseline has been recorded, so
-    # this surfaces the numbers on every deploy without gating it. Flip to a hard
-    # gate (like the vision eval above) once `mix eval.assistant --live --judge
-    # --record` has set the baseline. See docs/ai-inference.md.
+    # answers, exactly as a reader's turn would run.
+    #
+    # ⚖️ ON PROD THIS IS A HARD GATE, mirroring EVAL_VISION_REQUIRED above: a
+    # prod promote sets EVAL_ASSISTANT_REQUIRED=1 and the deploy STOPS if the run
+    # scores below the recorded per-dimension baseline (a regression) OR cannot
+    # run as a real gate (anything other than a clean live+judge run). An
+    # artifact that regressed the assistant must not roll forward, the same way a
+    # regressed vision model must not. On a PREVIEW this stays report-only: a
+    # preview is where a candidate is MEASURED before anyone chooses to promote
+    # it, and a 512MB preview's judge run is noisy enough that gating it would
+    # red on cold-start variance rather than on quality.
     if [[ -n "$DIALOGUE_SERVICE_URL" && -n "$LLM_SERVICE_URL" ]]; then
         echo ""
         echo "==> Scoring the writing assistant (live dialogue + Modal judge)..."
+        # "1" on prod makes the eval a hard gate; "" on a preview leaves it
+        # report-only (the mix task treats anything but "1" as not-required).
+        ASSISTANT_EVAL_REQUIRED=""
+        [[ "$PROD_MODE" -eq 1 ]] && ASSISTANT_EVAL_REQUIRED="1"
+        # ⛔ Capture the exit code, do not swallow it: under `set -e` a failing
+        # command substitution in an assignment would abort before the verdict
+        # logic runs, and a bare `|| true` would turn a real regression into a
+        # silent pass — the two traps the vision gate's own comments record.
+        ASSISTANT_RC=0
         ASSISTANT_OUT="$(cd "$REPO_ROOT" && \
                 env "${preview_mix_env[@]}" \
                 DIALOGUE_SERVICE_URL="${DIALOGUE_SERVICE_URL}" \
                 DIALOGUE_PROVIDER="modal" \
                 LLM_SERVICE_URL="${LLM_SERVICE_URL}" \
-                mix eval.assistant --live --judge 2>&1)" || true
+                EVAL_ASSISTANT_REQUIRED="${ASSISTANT_EVAL_REQUIRED}" \
+                mix eval.assistant --live --judge 2>&1)" || ASSISTANT_RC=$?
         printf '%s\n' "$ASSISTANT_OUT"
-        echo "NOTE: assistant eval is REPORT-ONLY until a live+judge baseline is recorded — it does not gate the deploy."
+        if [[ "$PROD_MODE" -eq 1 ]]; then
+            if [[ "$ASSISTANT_RC" -ne 0 ]]; then
+                # A scored regression and an eval that could not run are DIFFERENT
+                # failures; naming the wrong one misdirects the responder, so the
+                # message greps the output the same way the vision gate does. A
+                # here-string, not a pipe, so an early match cannot return 141
+                # under pipefail and be misread as "could not run".
+                if grep -qiE "regress" <<< "$ASSISTANT_OUT"; then
+                    echo "FAIL deploy: the writing assistant regressed against its recorded per-dimension baseline — stopping before the core promote." >&2
+                else
+                    echo "FAIL deploy: the writing-assistant eval COULD NOT RUN as a gate (exit $ASSISTANT_RC) — that is a broken gate, not a scored regression; see the output above. Stopping, because an unscored assistant must not roll forward under EVAL_ASSISTANT_REQUIRED." >&2
+                fi
+                exit 1
+            fi
+            echo "PASS deploy: writing assistant scored, no per-dimension regression"
+        else
+            echo "NOTE: assistant eval is REPORT-ONLY on a preview (exit ${ASSISTANT_RC}) — it gates only on a prod promote via EVAL_ASSISTANT_REQUIRED."
+        fi
     fi
 elif vision_skipped; then
     echo "SKIP: SKIP_VISION set — skipping Modal vision and dialogue deploys (no Modal spend). VISION_SERVICE_URL and DIALOGUE_SERVICE_URL left empty."
