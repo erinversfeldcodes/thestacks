@@ -45,6 +45,28 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     })
   end
 
+  # A corpus chunk whose vector is FAR from the all-0.5 mock /embed query vector
+  # (cosine ≈ 0.03, well below the §4a relevance floor). Retrieval still returns
+  # it (it is the only candidate), but it must not ground the turn — the corpus
+  # exists yet bears nothing on the query (thin recall).
+  defp seed_low_relevance_chunk(user_id, text) do
+    Repo.insert!(%Embedding{
+      user_id: user_id,
+      source_type: "imported_work",
+      source_id: Ecto.UUID.generate(),
+      embedding: [1.0 | List.duplicate(0.0, 1023)],
+      chunk_text: text,
+      chunk_index: 0,
+      model: "bge-m3",
+      embedding_version: 1
+    })
+  end
+
+  # Restore an application env key to its prior value, deleting it when it was
+  # unset (so a test that overrode an UNSET key leaves it unset, not pinned nil).
+  defp restore_env(key, nil), do: Application.delete_env(:core, key)
+  defp restore_env(key, value), do: Application.put_env(:core, key, value)
+
   # A SHARED craft chunk (§4e) whose vector matches the mock /embed query vector,
   # so the craft arm returns it. Platform content — no user scope.
   defp seed_craft(title, text) do
@@ -359,6 +381,36 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     end
   end
 
+  describe "§4a short-recall abstain" do
+    test "a corpus holding only a low-relevance passage does not ground as corpus — it abstains" do
+      user = insert(:user)
+      # The corpus EXISTS but its one chunk bears nothing on the query (cosine far
+      # below the floor). With no public result either, the honest posture is an
+      # ungrounded turn, NOT a confident answer dressed in a thin, off-topic recall.
+      seed_low_relevance_chunk(user.id, "an unrelated note on quarterly tax returns")
+      MockBraveClient.put_response({:ok, []})
+
+      {:ok, result} = Assistant.respond(user.id, "What were the moors like at dawn?")
+
+      assert result.grounded_source == :none
+      assert result.spans == []
+      refute result.grounded
+    end
+
+    test "an above-floor corpus passage still grounds as corpus (the floor is not a blanket off-switch)" do
+      user = insert(:user)
+      # A chunk whose vector matches the mock query vector (cosine 1.0, above the
+      # floor) — the anti-vacuity partner to the abstain case: the floor must not
+      # simply disable corpus grounding, only gate the low-relevance recalls.
+      seed_chunk(user.id, "the moors were cold and misty at dawn")
+
+      {:ok, result} = Assistant.respond(user.id, "What were the moors like at dawn?")
+
+      assert result.grounded_source == :corpus
+      assert "the moors were cold and misty at dawn" in result.spans
+    end
+  end
+
   describe "draft grounding + the generated-query public arm" do
     test "the author's draft reaches the model — chat grounds in what they are writing" do
       user = insert(:user)
@@ -518,6 +570,49 @@ defmodule Stacks.WritingAssistant.AssistantTest do
       assert "Debt — Wikipedia" in titles
       refute "American Capitalism" in titles
     end
+
+    test "the lexical fallback honours the RUNTIME public-ground top-k, not a compile-time cap" do
+      user = insert(:user)
+      # The semantic filter is off in test, so the lexical fallback is the path
+      # under test. Drop the runtime cap below the compile-time default (2 → 1):
+      # before the fix the fallback sliced with the compile-time @public_ground_top_k
+      # and ignored this accessor, so two sources would ground the turn.
+      prev = Application.get_env(:core, :public_ground_top_k)
+      Application.put_env(:core, :public_ground_top_k, 1)
+      on_exit(fn -> restore_env(:public_ground_top_k, prev) end)
+
+      MockDialogueClient.put_response({:ok, "graeber debt themes\ngraeber debt reviews"})
+
+      MockBraveClient.put_response(
+        {:ok,
+         [
+           %{title: "Debt — Wikipedia", url: "https://93.184.216.34/debt", description: "d"},
+           %{title: "Debt — a review", url: "https://93.184.216.34/review", description: "d"}
+         ]}
+      )
+
+      # Both bodies name the draft's subject (graeber), so both clear the lexical
+      # subject filter — only the top-k cap decides how many survive. Long enough
+      # to clear the public-source min-text floor so both are actually retrieved.
+      body =
+        "<html><body><article><p>David Graeber's Debt: The First 5,000 Years reframes the " <>
+          "long history of money, credit, and mutual obligation across five thousand years of " <>
+          "human economies, arguing that credit and debt relations, rather than barter between " <>
+          "strangers, actually built the earliest human societies.</p></article></body></html>"
+
+      MockFetcher.put("https://93.184.216.34/debt", {:ok, body})
+      MockFetcher.put("https://93.184.216.34/review", {:ok, body})
+
+      {:ok, result} =
+        Assistant.respond(user.id, "Suggest a theme.",
+          draft: "I'm writing about David Graeber's Debt."
+        )
+
+      assert result.grounded_source == :public
+
+      assert length(result.public_sources) == 1,
+             "the runtime cap of 1 must bound the lexical fallback (the compile-time default is 2)"
+    end
   end
 
   describe "frozen grounding (the reproducible eval path)" do
@@ -608,6 +703,28 @@ defmodule Stacks.WritingAssistant.AssistantTest do
       assert "Caliban - Wikipedia" in titles
       assert "Debt" in titles
       refute "Caliban full text" in titles
+    end
+
+    test "dedupes by TITLE KEY — the same work two ways, even when their content embeddings diverge" do
+      draft_vec = [1.0, 0.0, 0.0]
+
+      sources = [
+        %{title: "Caliban and the Witch — Wikipedia"},
+        %{title: "Full text of Caliban and the Witch"},
+        %{title: "Debt"}
+      ]
+
+      # The two Caliban vectors are NOT near-duplicates of each other (content
+      # cosine ≈ 0.57, well below the 0.9 threshold), so the content-cosine branch
+      # cannot collapse them — only the title-key branch can, since both titles
+      # normalise to "caliban and the witch". Debt is a distinct third work.
+      source_vecs = [[0.9, 0.3, 0.0], [0.6, 0.0, 0.8], [0.5, 0.0, 0.866]]
+
+      titles = Assistant.rank_by_cosine(sources, draft_vec, source_vecs) |> Enum.map(& &1.title)
+
+      assert "Caliban and the Witch — Wikipedia" in titles
+      refute "Full text of Caliban and the Witch" in titles
+      assert "Debt" in titles
     end
   end
 

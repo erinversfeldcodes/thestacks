@@ -47,6 +47,16 @@ defmodule Stacks.WritingAssistant.Assistant do
   # replacing it, so it is retrieved alongside §4a and kept small — a few cited
   # craft principles, never a flood that drowns the author's own voice.
   @craft_k 3
+  # §4a SHORT-RECALL ABSTAIN. A corpus passage grounds the reply only when its
+  # similarity to the query clears this floor. A corpus that EXISTS but holds
+  # nothing on-topic (thin recall) then yields no grounding spans, and the turn
+  # falls through to the public arm — or to an honestly ungrounded posture —
+  # rather than dressing low-relevance passages as "grounded in your corpus". A
+  # confident answer is never built on passages the author's corpus does not
+  # actually bear on; a thin recall becomes a question, not a verdict. Read
+  # through a runtime accessor and conservative by default, so it can be tuned
+  # against the retrieval eval — the §4a mirror of `@public_subject_floor`.
+  @corpus_floor 0.45
   # The §4c generated-query public arm: at most this many per-subject search
   # queries, each capped at this many characters so a planned "query" is a
   # topical phrase, never a sentence lifted from the draft (the §4b leak cap).
@@ -641,6 +651,9 @@ defmodule Stacks.WritingAssistant.Assistant do
   defp public_ground_top_k,
     do: Application.get_env(:core, :public_ground_top_k, @public_ground_top_k)
 
+  defp corpus_floor,
+    do: Application.get_env(:core, :corpus_relevance_floor, @corpus_floor)
+
   defp maybe_log_cosines(ranked) do
     if System.get_env("RANK_DEBUG") == "1" do
       line =
@@ -685,7 +698,7 @@ defmodule Stacks.WritingAssistant.Assistant do
   defp lexical_filter(sources, draft, queries) do
     case subject_anchors(draft, queries) do
       [] ->
-        Enum.take(sources, @public_ground_top_k)
+        Enum.take(sources, public_ground_top_k())
 
       anchors ->
         tagged =
@@ -694,8 +707,8 @@ defmodule Stacks.WritingAssistant.Assistant do
           |> Enum.reject(fn {_source, hits} -> hits == [] end)
 
         case tagged do
-          [] -> Enum.take(sources, @public_ground_top_k)
-          kept -> kept |> round_robin_by_subject() |> Enum.take(@public_ground_top_k)
+          [] -> Enum.take(sources, public_ground_top_k())
+          kept -> kept |> round_robin_by_subject() |> Enum.take(public_ground_top_k())
         end
     end
   end
@@ -830,11 +843,26 @@ defmodule Stacks.WritingAssistant.Assistant do
             k: Keyword.get(opts, :craft_k, @craft_k)
           )
 
-        {Enum.map(results, & &1.chunk_text), results, craft}
+        # `results` (every retrieved row, scores and all) is returned for the
+        # retrieval log — honest telemetry of what retrieval DID — while only the
+        # above-floor passages become grounding spans. The §4a short-recall
+        # abstain gates what grounds the reply, not what retrieval records.
+        {grounding_spans(results), results, craft}
 
       :error ->
         {[], [], []}
     end
+  end
+
+  # §4a short-recall abstain: keep only corpus passages whose retrieval score
+  # clears the relevance floor. When none do — a corpus that holds nothing on
+  # this query — the result is `[]`, so `primary_grounding/5` consults the public
+  # arm and, failing that, grounds honestly as `:none` rather than presenting a
+  # thin, low-relevance recall as the author's own corpus.
+  defp grounding_spans(results) do
+    results
+    |> Enum.filter(&(&1.score >= corpus_floor()))
+    |> Enum.map(& &1.chunk_text)
   end
 
   defp embed_query(prompt) do
