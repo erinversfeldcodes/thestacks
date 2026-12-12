@@ -53,3 +53,23 @@ ignore_missing_imports = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+[tool.coverage.run]
+# ⚖️ These two modules are owner-run Modal GPU entrypoints: their bodies execute
+# only inside a Modal GPU container (`modal run`/`modal deploy`), never in this
+# venv or in CI, so they sit at 0% locally and there is nothing to exercise
+# them against without a GPU. Omitted so the coverage floor measures the
+# CPU-testable surface rather than being dragged under by dispatch code that
+# cannot run here.
+#
+# ⛔ DELIBERATELY NARROW — only the two files that are entirely GPU-dispatch.
+# The CPU front-doors (`llm/web.py`, `dialogue/web.py`), the promote/privacy-eval
+# /corpus craft modules and the partially-GPU `dialogue/serve.py` all keep their
+# coverage, so a NEW untested CPU path still fails the floor instead of being
+# waved through.
+omit = [
+    "app/llm/serve.py",
+    "app/lora/modal_app.py",
+    "*/app/llm/serve.py",
+    "*/app/lora/modal_app.py",
+]
