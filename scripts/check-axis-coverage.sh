@@ -36,6 +36,9 @@ AXIS_PREFIXES=(
 # Trees that legitimately carry NO code axis. An entry here is a written decision
 # that a reviewer need not cover the tree — add one only when that is true.
 ALLOWLIST_PREFIXES=(
+  # Build/dependency manifests: dependency content is gated by the audit lanes
+  # (mix_audit / cargo-audit / trivy); application config lives in the mapped config/ trees.
+  "apps/core/mix.exs" "frontend/package.json" "frontend/package-lock.json"
   "docs/" "notes/" "plans/" "issues/" "reports/" "research_notes/"    # paperwork
   "apps/core/lib/stacks/gen/" "proto/gen/" "frontend/src/Proto/"      # generated
   ".gitignore" ".gitleaks.toml" "README" "LICENSE" "flake.nix"        # repo meta
