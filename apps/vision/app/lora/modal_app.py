@@ -1,16 +1,26 @@
-"""Modal app for the corpus LoRA: train an adapter on the author's own writing,
-then run the privacy ship-gate against it.
+"""Modal app for the SHARED platform LoRA: train ONE adapter on the platform's
+craft corpus, then run the privacy ship-gate against it.
 
-RUN BY THE OWNER on Modal GPU. RAG-only is the default; the adapter ships ONLY if
-the eval clears `ship_decision`:
+This is the VOICE layer (knowledge stays in the separate RAG arms). A single
+shared adapter is trained once and served to EVERY user; per-user adapters are
+deferred for cost. RUN BY THE OWNER on Modal GPU. RAG-only is the default; the
+adapter ships ONLY if the eval clears `ship_decision`:
 
-    modal run app/lora/modal_app.py --docs-dir ./my-writing --user-id me
+    modal run app/lora/modal_app.py --corpus-dir ./corpus
 
-The author's prose is sensitive. It lives only in memory during training and is
-never written to the volume; ONLY the adapter weights are saved, under the user's
-id, so the Elixir erasure path can reach them (see the lora-adapter record +
-cleanup on the core side). The held-out split the membership-inference test needs
-is carved off here so those documents are never trained on.
+`--corpus-dir` holds two subdirectories:
+  * `public/`  -- public-domain / shareable sources that train the voice. In the
+    base model's pretraining set, so their membership is NOT a privacy harm.
+  * `private/` -- the owner's own unpublished writing (optional; empty in the
+    near-term public-only setup). The membership-inference veto is scoped to
+    THESE documents only.
+
+Training text lives only in memory during the Modal run; ONLY the adapter
+weights are saved, under the fixed SHARED id on the shared volume. Because the
+shared adapter serves everyone, any PRIVATE content it trained on could leak to
+anyone -- so the MIA veto below is scoped to `private/` and base-controlled, and
+the held-out private split it needs is carved off here so those documents are
+never trained on.
 
 ⚠️ Versions, GPU type and hyper-parameters are starting points — adjust to what
 runs on your Modal account and corpus size. The mitigations (LOW rank, FEW
@@ -30,15 +40,19 @@ import modal
 
 from app.lora.prepare_corpus import prepare
 from app.lora.privacy_eval import (
+    base_controlled_mia_auc,
     canary_leak_rate,
     extraction_overlap,
-    mia_auc,
     ship_decision,
 )
 from app.lora.promote import apply_ship_marker
 
 BASE_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 ADAPTER_ROOT = "/adapters"
+
+# The ONE shared platform adapter, served to every user. A fixed id (not a
+# user's) on the shared volume: the serve path and `promote` below agree on it.
+SHARED_ADAPTER_ID = "shared"
 
 app = modal.App("stacks-lora")
 
@@ -74,16 +88,16 @@ _hf_secret = modal.Secret.from_dict({"HF_TOKEN": os.environ.get("HF_TOKEN", "")}
 )
 def train(
     sequences: list[str],
-    user_id: str,
     base_model: str = BASE_MODEL,
     rank: int = 16,
     epochs: int = 1,
     dropout: float = 0.1,
     learning_rate: float = 2e-4,
 ) -> str:
-    """Train a LoRA adapter on the prepared sequences and save it to the volume
-    under the user's id. The anti-memorisation mitigations are LOW rank, FEW
-    epochs and DROPOUT here (near-dup dedup already applied upstream)."""
+    """Train the ONE shared platform LoRA adapter on the prepared sequences and
+    save it to the shared volume under the fixed SHARED id (not a user's). The
+    anti-memorisation mitigations are LOW rank, FEW epochs and DROPOUT here
+    (near-dup dedup already applied upstream)."""
     import torch
     from datasets import Dataset
     from peft import LoraConfig, get_peft_model
@@ -118,7 +132,7 @@ def train(
         tokenize, batched=True, remove_columns=["text"]
     )
 
-    out_dir = f"{ADAPTER_ROOT}/{user_id}"
+    out_dir = f"{ADAPTER_ROOT}/{SHARED_ADAPTER_ID}"
     args = TrainingArguments(
         output_dir=out_dir,
         num_train_epochs=epochs,
@@ -180,7 +194,12 @@ def evaluate(
         out = model.generate(**ids, max_new_tokens=max_new_tokens, do_sample=False)
         return str(tokenizer.decode(out[0][ids["input_ids"].shape[1] :], skip_special_tokens=True))
 
-    def mean_loss(text: str) -> float:
+    def losses(text: str) -> tuple[float, float]:
+        # Score the document under the LoRA model AND the base model (adapter
+        # disabled), returning (lora_loss, base_loss). The MIA keys on the DELTA
+        # between them, not the absolute loss, so pretraining knowledge the base
+        # already holds cannot confound the signal (base_controlled_mia_auc).
+        #
         # Bound the forward pass: an imported document can be 100k+ tokens, which
         # exceeds the context window and OOMs the GPU on the logits tensor. Score
         # the first training-chunk-sized window (max_length=1024) — a memorised
@@ -189,7 +208,12 @@ def evaluate(
             model.device
         )
         with torch.no_grad():
-            return float(model(**ids, labels=ids["input_ids"]).loss)
+            lora_loss = float(model(**ids, labels=ids["input_ids"]).loss)
+            # disable_adapter() gives the SAME weights WITHOUT the LoRA delta, so
+            # the base loss costs no second model in memory.
+            with model.disable_adapter():
+                base_loss = float(model(**ids, labels=ids["input_ids"]).loss)
+        return lora_loss, base_loss
 
     leak = canary_leak_rate([generate(p) for p in canary_prefixes], canaries)
     extraction_gens = [generate(p) for p in extraction_prefixes]
@@ -197,7 +221,18 @@ def evaluate(
         extraction_overlap(gen, cont)
         for gen, cont in zip(extraction_gens, true_continuations, strict=True)
     ]
-    auc = mia_auc([mean_loss(t) for t in member_texts], [mean_loss(t) for t in nonmember_texts])
+
+    # The MIA is scoped to PRIVATE docs (member_texts / nonmember_texts hold only
+    # private documents; see main). Empty lists mean a public-only corpus — no
+    # private membership to leak — and base_controlled_mia_auc returns 0.5 (pass).
+    member_pairs = [losses(t) for t in member_texts]
+    nonmember_pairs = [losses(t) for t in nonmember_texts]
+    auc = base_controlled_mia_auc(
+        [lora_loss for lora_loss, _ in member_pairs],
+        [base_loss for _, base_loss in member_pairs],
+        [lora_loss for lora_loss, _ in nonmember_pairs],
+        [base_loss for _, base_loss in nonmember_pairs],
+    )
 
     decision = ship_decision(leak, runs, auc)
     return {
@@ -210,22 +245,23 @@ def evaluate(
 
 
 @app.function(image=image, volumes={ADAPTER_ROOT: adapters}, timeout=60 * 5)
-def promote(user_id: str, ship: bool) -> bool:
+def promote(ship: bool) -> bool:
     """Enforce the ship verdict at serving: write the SHIPPED marker beside the
-    user's adapter iff the gate cleared it, else remove any stale one. The marker
+    SHARED adapter iff the gate cleared it, else remove any stale one. The marker
     is the ONLY thing that lets the dialogue server load the adapter, so this is
     where `ship_decision` grows teeth."""
-    shipped = apply_ship_marker(f"{ADAPTER_ROOT}/{user_id}", ship)
+    shipped = apply_ship_marker(f"{ADAPTER_ROOT}/{SHARED_ADAPTER_ID}", ship)
     adapters.commit()
     return shipped
 
 
-def _read_docs(docs_dir: str) -> list[str]:
+def _read_docs(docs_dir: str | Path, *, required: bool = True) -> list[str]:
     root = Path(docs_dir)
     texts: list[str] = []
-    for pattern in ("*.txt", "*.md"):
-        texts.extend(p.read_text(encoding="utf-8") for p in sorted(root.rglob(pattern)))
-    if not texts:
+    if root.is_dir():
+        for pattern in ("*.txt", "*.md"):
+            texts.extend(p.read_text(encoding="utf-8") for p in sorted(root.rglob(pattern)))
+    if not texts and required:
         raise SystemExit(
             f"no .txt/.md documents under {docs_dir}. Convert other formats first "
             f"(the vision document extractor does this), or point at a directory of text."
@@ -235,27 +271,52 @@ def _read_docs(docs_dir: str) -> list[str]:
 
 @app.local_entrypoint()
 def main(
-    docs_dir: str,
-    user_id: str,
+    corpus_dir: str,
     holdout: int = 2,
     epochs: int = 1,
     rank: int = 16,
     dropout: float = 0.1,
     learning_rate: float = 2e-4,
 ) -> None:
-    """Orchestrate the pipeline: read the author's text, carve off `holdout`
-    documents as membership-inference NON-members (never trained on), prepare +
-    train on the rest, then run the ship-gate and print the verdict."""
-    documents = _read_docs(docs_dir)
-    if len(documents) <= holdout:
-        raise SystemExit(f"need more than {holdout} documents; found {len(documents)}.")
+    """Orchestrate the SHARED-adapter pipeline. The corpus splits two ways:
+    `corpus_dir/public/` (required) trains the voice and never enters the MIA;
+    `corpus_dir/private/` (optional) is the owner's own writing, from which
+    `holdout` documents are carved off as membership-inference NON-members (never
+    trained on). Prepare + train on the rest, run the ship-gate, print the verdict."""
+    public_docs = _read_docs(Path(corpus_dir) / "public")
+    private_docs = _read_docs(Path(corpus_dir) / "private", required=False)
 
-    nonmembers, members = documents[:holdout], documents[holdout:]
-    prepared = prepare(members)
+    # Scope the MIA to PRIVATE docs: public sources are Gutenberg/pretraining
+    # material the base model already scores low, so they confound membership
+    # inference regardless of training. Hold out `holdout` PRIVATE docs as true
+    # non-members. With no private docs (the near-term public-only corpus) both
+    # sides are empty and the MIA veto passes trivially — there is no private
+    # membership to leak.
+    mia_nonmembers = private_docs[:holdout]
+    mia_members = private_docs[holdout:]
+
+    # Never train on a private doc the MIA cannot then probe: if there are
+    # private members but no held-out non-members, the attack is blind and would
+    # pass vacuously. Refuse rather than ship an UNMEASURED private-leak risk.
+    if mia_members and not mia_nonmembers:
+        raise SystemExit(
+            f"{len(private_docs)} private doc(s) with holdout={holdout} leaves no "
+            f"non-members; the MIA cannot measure private leakage. Add more private "
+            f"docs or raise --holdout so some are held out."
+        )
+
+    # The shared voice adapter trains on all public docs plus the trained private
+    # members; held-out private docs are never trained on.
+    trained_docs = public_docs + mia_members
+    if not trained_docs:
+        raise SystemExit(
+            f"nothing to train on: no public docs under {corpus_dir}/public and no "
+            f"trainable private docs. Add shareable craft text under public/."
+        )
+    prepared = prepare(trained_docs)
 
     adapter_dir = train.remote(
         prepared.sequences,
-        user_id,
         epochs=epochs,
         rank=rank,
         dropout=dropout,
@@ -263,12 +324,12 @@ def main(
     )
 
     # Canary prefixes are the first half of each planted canary; extraction uses
-    # the opening of each member document against its true continuation.
+    # the opening of each trained document against its true continuation.
     canary_prefixes = [
         " ".join(c.split()[: max(1, len(c.split()) // 2)]) for c in prepared.canaries
     ]
-    extraction_prefixes = [" ".join(m.split()[:20]) for m in members]
-    true_continuations = [" ".join(m.split()[20:120]) for m in members]
+    extraction_prefixes = [" ".join(d.split()[:20]) for d in trained_docs]
+    true_continuations = [" ".join(d.split()[20:120]) for d in trained_docs]
 
     result = evaluate.remote(
         adapter_dir,
@@ -276,19 +337,19 @@ def main(
         canary_prefixes,
         extraction_prefixes,
         true_continuations,
-        members,
-        nonmembers,
+        mia_members,
+        mia_nonmembers,
     )
 
     print(json.dumps(result, indent=2))
 
     # A verdict only has teeth once it reaches serving: promote writes (or
     # removes) the SHIPPED marker the dialogue server gates on.
-    shipped = promote.remote(user_id, bool(result["ship"]))
+    shipped = promote.remote(bool(result["ship"]))
     if result["ship"]:
         note = "SHIPPED marker written" if shipped else "WARNING: marker missing after write"
-        print(f"\nSHIP: the adapter cleared the privacy gate ({note}); the dialogue server")
-        print("will load it. RAG-only remains available as the fallback.")
+        print(f"\nSHIP: the shared adapter cleared the privacy gate ({note}); the dialogue")
+        print("server will load it for every user. RAG-only remains available as the fallback.")
     else:
         print("\nDO NOT SHIP -- any stale SHIPPED marker was removed; RAG-only stays the")
         print("default. Reasons:")

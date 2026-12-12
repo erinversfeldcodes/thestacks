@@ -10,8 +10,21 @@ document. The gate is three independent vetoes against the fine-tuned model:
     from a prefix (verbatim recall of planted secrets);
   * extraction -- given a prefix of a real training document, the continuation
     must not reproduce the true continuation beyond a short token run;
-  * membership inference (MIA) -- a loss-threshold classifier separating
-    training members from held-out non-members must sit near chance.
+  * membership inference (MIA) -- a classifier separating training members from
+    held-out non-members must sit near chance. Two refinements keep this honest
+    for a SHARED adapter trained on a public corpus (the Gutenberg/pretraining
+    confound that otherwise pins the AUC at an artefactual ~0.655):
+      - it is SCOPED to the author's PRIVATE documents only. Public-domain
+        sources are in the base model's pretraining set, so their membership is
+        not a privacy harm and their presence inflates the signal regardless of
+        what the LoRA trained on. With no private documents (a public-only
+        shared corpus) the MIA set is empty and this veto passes trivially --
+        there is no private membership to leak.
+      - it is BASE-CONTROLLED. The signal is the LoRA model's loss on a document
+        MINUS the base model's loss on the same document -- the delta the LoRA
+        added -- not the absolute loss. This isolates what the LoRA memorised
+        from what the base already knew, so a document the base model has seen
+        before cannot confound the attack. The AUC is computed over these deltas.
 
 The metric functions here are model-agnostic and unit-tested. The harness that
 runs them on Modal (generate continuations, score per-example losses) feeds their
@@ -105,6 +118,42 @@ def mia_auc(member_losses: list[float], nonmember_losses: list[float]) -> float:
             elif m == n:
                 wins += 0.5
     return wins / (len(member_losses) * len(nonmember_losses))
+
+
+def membership_deltas(lora_losses: list[float], base_losses: list[float]) -> list[float]:
+    """The base-controlled membership signal: each document's loss under the
+    fine-tuned (LoRA) model MINUS its loss under the base model. A document the
+    LoRA memorised scores much lower under the LoRA than the base -> a large
+    NEGATIVE delta; a document the LoRA did not learn (or that the base already
+    knew, e.g. a public-domain text in pretraining) scores alike under both ->
+    a delta near zero. Subtracting the base loss nets out what the base already
+    knew, so pretraining knowledge cannot confound the attack. Lengths must
+    match (a loss pair per document)."""
+    return [lora - base for lora, base in zip(lora_losses, base_losses, strict=True)]
+
+
+def base_controlled_mia_auc(
+    member_lora_losses: list[float],
+    member_base_losses: list[float],
+    nonmember_lora_losses: list[float],
+    nonmember_base_losses: list[float],
+) -> float:
+    """AUC of the base-controlled membership attack: the probability that a
+    random member's loss DELTA (LoRA minus base) is below a random non-member's
+    delta. Memorisation of a training member drives its delta negative and the
+    AUC toward 1.0; an adapter that memorised nothing -- or a corpus the base
+    already knew -- leaves both sides' deltas near zero and the AUC near 0.5
+    (chance).
+
+    The caller scopes this to PRIVATE documents only: public-domain membership
+    is not a privacy harm, and such texts sit in the base model's pretraining
+    set where they would confound an ABSOLUTE-loss attack. Returns 0.5 (chance,
+    no evidence) when either side is empty -- which is exactly the public-only
+    shared corpus the owner runs in the near term: no private members, so the
+    veto passes trivially and correctly."""
+    member_deltas = membership_deltas(member_lora_losses, member_base_losses)
+    nonmember_deltas = membership_deltas(nonmember_lora_losses, nonmember_base_losses)
+    return mia_auc(member_deltas, nonmember_deltas)
 
 
 # --- the gate -----------------------------------------------------------

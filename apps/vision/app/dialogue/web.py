@@ -40,11 +40,13 @@ _COLD_START_ESTIMATE_S = 120
 
 class RespondRequest(BaseModel):
     """A single dialogue turn. `max_tokens` caps the generation length and
-    defaults to the same value the GPU method does; `user_id` selects a shipped
-    LoRA adapter when one exists, and is null for the base-model (RAG-only)
-    default. `system` is the optional system-role turn (the coaching + no-verbatim
-    rules) rendered through the model's chat template; null for callers (e.g.
-    query planning) that send a bare user turn."""
+    defaults to the same value the GPU method does. `user_id` is carried for
+    telemetry (and the deferred per-user adapter); it no longer selects an
+    adapter — the shared platform adapter (the voice layer) serves every user
+    when the ship-gate has cleared it, else the base model (RAG-only default).
+    `system` is the optional system-role turn (the coaching + no-verbatim rules)
+    rendered through the model's chat template; null for callers (e.g. query
+    planning) that send a bare user turn."""
 
     prompt: str
     max_tokens: int = _DEFAULT_MAX_TOKENS

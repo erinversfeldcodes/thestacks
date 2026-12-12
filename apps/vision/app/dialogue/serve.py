@@ -8,10 +8,11 @@ up on the first request of an editing session, and `scaledown_window` bills only
 a short idle tail before it scales back to zero. This serves on the EXISTING
 scale-to-zero GPU family (A10G), as the issue requires.
 
-The base model answers by default. A user's LoRA adapter is loaded ONLY behind a
-SHIPPED marker written when the privacy ship-gate cleared it — the gate's verdict
-is honoured at the serving seam, not merely recorded, so a failed or un-evaluated
-adapter never serves. RUN BY THE OWNER on Modal.
+The base model answers by default. The ONE shared platform LoRA adapter (the
+voice layer, served to every user — per-user adapters are deferred for cost) is
+loaded ONLY behind a SHIPPED marker written when the privacy ship-gate cleared
+it — the gate's verdict is honoured at the serving seam, not merely recorded, so
+a failed or un-evaluated adapter never serves. RUN BY THE OWNER on Modal.
 """
 
 from __future__ import annotations
@@ -27,6 +28,10 @@ if TYPE_CHECKING:
 
 BASE_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 ADAPTER_ROOT = "/adapters"
+# The ONE shared platform adapter, served to every user. Must match
+# `SHARED_ADAPTER_ID` in app/lora/modal_app.py (the writer); a mismatch would
+# silently keep a cleared adapter from ever serving.
+SHARED_ADAPTER_ID = "shared"
 
 # GPU trial toggle (deploy-time). A10G runs the 8B in bf16 (the default). A T4 is
 # ~3x cheaper but Turing: no bf16, and 16 GB can't hold an fp16 8B plus its KV
@@ -154,9 +159,12 @@ class DialogueModel:
         max_new_tokens: int = 256,
         system: str | None = None,
     ) -> str:
-        """Generate a completion. A user's adapter is applied ONLY when a SHIPPED
-        marker sits beside it (the ship-gate cleared it); otherwise the base model
-        serves, which is the RAG-only default.
+        """Generate a completion. The ONE shared platform adapter is applied for
+        EVERY user ONLY when a SHIPPED marker sits beside it (the ship-gate
+        cleared it); otherwise the base model serves, which is the RAG-only
+        default. `user_id` is retained in the request contract (telemetry, and
+        the deferred per-user adapter) but no longer selects an adapter — the
+        voice is shared across all authors.
 
         The turn is rendered through the model's CHAT TEMPLATE — an optional
         `system` turn (the coaching + no-verbatim rules) and the `user` turn
@@ -172,10 +180,11 @@ class DialogueModel:
         import torch
 
         model = self.model
-        if user_id and os.path.exists(f"{ADAPTER_ROOT}/{user_id}/{SHIPPED_MARKER}"):
+        shared_dir = f"{ADAPTER_ROOT}/{SHARED_ADAPTER_ID}"
+        if os.path.exists(f"{shared_dir}/{SHIPPED_MARKER}"):
             from peft import PeftModel
 
-            model = PeftModel.from_pretrained(self.model, f"{ADAPTER_ROOT}/{user_id}")
+            model = PeftModel.from_pretrained(self.model, shared_dir)
 
         messages = []
         if system:

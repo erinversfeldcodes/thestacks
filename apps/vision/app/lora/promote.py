@@ -2,10 +2,10 @@
 
 `privacy_eval.ship_decision` is the authority on whether a trained adapter MAY
 ship, but a verdict changes nothing until it reaches the dialogue server. The
-server (`app/dialogue/serve.py`) loads a user's adapter ONLY when a `SHIPPED`
-marker sits beside it; its absence keeps RAG-only in place. This module is the
-single writer of that marker — the link that was missing between the gate and
-serving.
+server (`app/dialogue/serve.py`) loads the shared platform adapter ONLY when a
+`SHIPPED` marker sits beside it; its absence keeps RAG-only in place. This module
+is the single writer of that marker — the link that was missing between the gate
+and serving.
 
 It is a plain filesystem operation with no Modal dependency so the write/remove
 logic is unit-testable without a GPU or a volume: the marker IS the gate's
