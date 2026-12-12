@@ -99,12 +99,12 @@ import sys
 
 path = sys.argv[1]
 src = open(path, encoding="utf-8").read()
-decl = "EXPECTED_ENTRIES = 4\n\nignore_block = re.search"
+decl = "EXPECTED_ENTRIES = 5\n\nignore_block = re.search"
 assert src.count(decl) == 1, "anchor moved — this case would pass for the wrong reason"
 src = src.replace(decl, "ignore_block = re.search", 1)
 anchor = "declared = set(entries)"
 assert src.count(anchor) == 1, "second anchor moved"
-src = src.replace(anchor, "EXPECTED_ENTRIES = 4\n\n" + anchor, 1)
+src = src.replace(anchor, "EXPECTED_ENTRIES = 5\n\n" + anchor, 1)
 open(path, "w", encoding="utf-8").write(src)
 PLANT
 

@@ -105,8 +105,8 @@ assert_contains "$OUT" "violation(s)" "and how many violations it matched them a
 # check fires first and this case passes on the wrong refusal. Driven through a
 # COPY of the gate with the count bumped, so the committed gate is untouched.
 PLANTED_GATE="$(mktemp)"
-sed 's/^EXPECTED_ENTRIES = 4$/EXPECTED_ENTRIES = 5/' "$GATE" > "$PLANTED_GATE"
-if grep -q 'EXPECTED_ENTRIES = 5' "$PLANTED_GATE"; then
+sed 's/^EXPECTED_ENTRIES = 5$/EXPECTED_ENTRIES = 6/' "$GATE" > "$PLANTED_GATE"
+if grep -q 'EXPECTED_ENTRIES = 6' "$PLANTED_GATE"; then
     _record_pass "the copy's declared count was bumped, so the count check will not fire first"
 else
     _record_fail "could not bump the count — this case would pass on the wrong refusal"
@@ -141,7 +141,7 @@ assert_exit_zero "$RC" "the gate passes once the plant is removed"
 # --- the declared count moves in both directions ---------------------------
 
 test_case "the_entry_count_is_declared" "adding or removing a suppression is a recorded decision"
-assert_contains "$GATE_SRC" "EXPECTED_ENTRIES = 4" "the population is declared, not floored"
+assert_contains "$GATE_SRC" "EXPECTED_ENTRIES = 5" "the population is declared, not floored"
 assert_contains "$GATE_SRC" "FEWER means" "fewer entries is distinguished from a drifted parse"
 assert_contains "$GATE_SRC" "MORE means" "and more is distinguished from a legitimate addition"
 
@@ -270,7 +270,7 @@ assert_contains "$OUT" "as declared" "and each entry reports its own count"
 
 test_case "the_report_states_violations_not_pairs" \
     "a count labelled wrongly understates the blast radius"
-assert_contains "$OUT" "34 violation(s)" "the raw violation total is reported"
+assert_contains "$OUT" "35 violation(s)" "the raw violation total is reported"
 assert_contains "$OUT" "(rule, file) pair(s)" "distinguished from the pair count it used to print"
 
 # --- no residue: both planted files are back as git has them ---------------

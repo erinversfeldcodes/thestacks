@@ -114,7 +114,10 @@ fi
 # `[A-Z_]+`, which excludes digits, so two flags were silently absent from the
 # population for as long as the suite existed. A declared count would have
 # turned that into a red run the day the regex was written: 7 expected, 5 found.
-EXPECTED_LITERAL_ASSIGNMENTS=9
+# 9 → 12: the shared LoRA scope (ARTIFACT_SCOPE, a posture, rostered) plus the
+# per-preview dialogue/text-LLM Modal app names (DIALOGUE_APP, LLM_APP — identity,
+# excluded below) joined the preview branch's literal assignments.
+EXPECTED_LITERAL_ASSIGNMENTS=12
 
 test_case "the_derived_population_is_the_declared_size" \
     "the derivation finds as many literal assignments as this suite says it should"
@@ -139,7 +142,7 @@ else
         # Identity and host derivations are not posture. Documented in the
         # roster file rather than restated here.
         case "$name" in
-            CORE_APP|MODAL_APP|PHX_HOST_VALUE|SCRAPER_APP) continue ;;
+            CORE_APP|MODAL_APP|DIALOGUE_APP|LLM_APP|PHX_HOST_VALUE|SCRAPER_APP) continue ;;
         esac
         found=0
         for flag in "${POSTURE_FLAGS[@]}"; do

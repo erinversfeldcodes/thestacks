@@ -95,7 +95,13 @@ CASES = [
         "the legacy inline form — 0 sites now, kept so the two gates fail in the "
         "same direction if check-one-credential-derivation.sh is ever narrowed",
     ),
-    ("authedHeaders authed", True, "the legacy shared derivation, 8 callers"),
+    (
+        "authedHeaders authed",
+        False,
+        "the legacy shared derivation (0 callers now); the gate was narrowed to "
+        "classify by the Session/Optional credential constructor, not by a "
+        "wrapper's literal name, so a bare helper call carries no mandatory marker",
+    ),
     (
         "httpHeaders SameOrigin (Session token)",
         True,
@@ -132,7 +138,7 @@ if failures:
 print(f"OK: all {len(CASES)} credential forms classify as declared.")
 FORMS
 then
-    _record_pass "all six forms — three mandatory, three not — classify as declared"
+    _record_pass "all six forms — two mandatory, four not — classify as declared"
 else
     rc=$?
     if [[ $rc -eq 2 ]]; then

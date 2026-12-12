@@ -46,6 +46,10 @@
 # shellcheck disable=SC2034  # consumed by the suites that source this file
 POSTURE_FLAGS=(
     AGE_GATING_ENABLED
+    # The shared LoRA adapter's prod/preview isolation scope: prod serves ONLY
+    # the prod subtree, so a stale preview export promoting a preview-built
+    # adapter onto prod is its dangerous direction — a posture, not identity.
+    ARTIFACT_SCOPE
     INVITE_ONLY_REGISTRATION
     RATE_LIMIT_AUTH
     RATE_LIMIT_E2E_HELPER
@@ -69,6 +73,7 @@ POSTURE_FLAGS=(
 # shellcheck disable=SC2034
 POSTURE_HOSTILE_VALUES=(
     "AGE_GATING_ENABLED=true"
+    "ARTIFACT_SCOPE=preview"
     "INVITE_ONLY_REGISTRATION=false"
     "RATE_LIMIT_AUTH=9999"
     "RATE_LIMIT_E2E_HELPER=9999"
@@ -88,6 +93,7 @@ POSTURE_HOSTILE_VALUES=(
 # shellcheck disable=SC2034
 POSTURE_PRODUCTION_VALUES=(
     "AGE_GATING_ENABLED="
+    "ARTIFACT_SCOPE=prod"
     "INVITE_ONLY_REGISTRATION=true"
     "RATE_LIMIT_AUTH="
     "RATE_LIMIT_E2E_HELPER="

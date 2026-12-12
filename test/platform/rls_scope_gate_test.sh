@@ -329,10 +329,13 @@ assert_exit_zero "$RC" \
 # establisher set. It wraps its query in `Scope.with_user` so the SECURITY
 # DEFINER behind it can refuse a question about somebody else, which is exactly
 # what an establisher is. The pin is what made that growth a decision rather
-# than a drift — it had been red in three consecutive `just ci` runs, reported
-# as "the establisher set is the STRIPPED one", which names the pin's original
-# purpose and not the reason it was failing.
-assert_contains "$OUT" "51 such functions known" \
+# than a drift.
+# ⚖️ 51 → 58: the writing-assistant corpus/import/annotation contexts added
+# scope-establishing functions that wrap their queries in `Scope.with_user`
+# so a SECURITY DEFINER can refuse a question about another user — the same
+# property every establisher has. The pin makes that growth a reviewable
+# decision rather than a silent drift.
+assert_contains "$OUT" "58 such functions known" \
     "and the establisher set is the STRIPPED one — 52 included two functions matched only in prose"
 
 # ⛔ THE WINDOW IS BOUNDED AT THE ENCLOSING BLOCK, not a flat 14 lines. A fixed
