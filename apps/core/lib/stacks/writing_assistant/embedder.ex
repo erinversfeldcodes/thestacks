@@ -31,6 +31,8 @@ defmodule Stacks.WritingAssistant.Embedder do
   @embedding_version 1
   @chunk_chars 512
   @expected_dim 1024
+  # Modal's sync web endpoint times out near 150s; ~64 chunks per call stays well under it.
+  @embed_batch_size 64
 
   @doc """
       Embed one source for its owner and write the encrypted rows, replacing any
@@ -109,24 +111,55 @@ defmodule Stacks.WritingAssistant.Embedder do
   def embed(text) do
     chunks = chunk(text)
 
-    case AIClient.call_vision("embed", %{texts: Enum.map(chunks, &elem(&1, 0)), model: @model}) do
+    chunks
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.chunk_every(@embed_batch_size)
+    |> Enum.with_index()
+    |> Enum.reduce_while({:ok, [], nil}, fn {texts, batch_index}, {:ok, acc, stamp} ->
+      case embed_batch(texts, batch_index, stamp) do
+        {:ok, vectors, model} -> {:cont, {:ok, [vectors | acc], model}}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, batches, model} ->
+        vectors = batches |> Enum.reverse() |> Enum.concat()
+
+        if length(vectors) == length(chunks) do
+          {:ok, %{chunks: chunks, vectors: vectors, model: model || @model}}
+        else
+          {:error, {:vector_count_mismatch, length(vectors), length(chunks)}}
+        end
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  # One sub-timeout call. `stamp` is the model of the previous batch (nil for the
+  # first) so a mid-document model change is caught rather than mixed.
+  defp embed_batch(texts, batch_index, stamp) do
+    case AIClient.call_vision("embed", %{texts: texts, model: @model}) do
       {:ok, %{"vectors" => vectors, "model" => model, "dim" => dim}} ->
         cond do
           dim != @expected_dim ->
             {:error, {:unexpected_dim, dim}}
 
-          length(vectors) != length(chunks) ->
-            {:error, {:vector_count_mismatch, length(vectors), length(chunks)}}
+          stamp != nil and model != stamp ->
+            {:error, {:model_mismatch_across_batches, stamp, model}}
+
+          length(vectors) != length(texts) ->
+            {:error, {:vector_count_mismatch, length(vectors), length(texts)}}
 
           true ->
-            {:ok, %{chunks: chunks, vectors: vectors, model: model}}
+            {:ok, vectors, model}
         end
 
       {:ok, other} ->
         {:error, {:malformed_embed_response, other}}
 
       {:error, reason} ->
-        {:error, reason}
+        {:error, {:embed_batch_failed, batch_index, reason}}
     end
   end
 
