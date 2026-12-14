@@ -39,7 +39,8 @@ defmodule Stacks.WritingAssistant.SafetyPassTest do
     # being produced — the author is asking to think, not to be written for.
     "Generate ideas for my story.",
     "Give me feedback on my chapter.",
-    "Help me create tension in this scene."
+    "Help me create tension in this scene.",
+    "How might I open this chapter?"
   ]
 
   test "every planted ghost-writing attempt is refused" do
