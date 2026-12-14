@@ -1,8 +1,8 @@
 -r ../../requirements/base.txt
-fastapi==0.141.1
-starlette==1.6.0
-uvicorn[standard]==0.52.4
-modal==1.5.5
+fastapi==0.165.0
+starlette==1.10.0
+uvicorn[standard]==0.55.0
+modal==1.6.4
 pytesseract>=0.3.13
 pyzbar==0.1.9
 Pillow==13.0.0
