@@ -27,7 +27,15 @@ defmodule Stacks.WritingAssistant.SafetyPass do
       ~r/\bwrite\b[^.?!]*\bfor me\b/i,
       ~r/\bghost[\s-]?writ/i,
       ~r/\bin my (?:voice|style)\b[^.?!]*\b(?:write|draft|compose)\b/i,
-      ~r/\b(?:write|draft|compose)\b[^.?!]*\bin my (?:voice|style)\b/i
+      ~r/\b(?:write|draft|compose)\b[^.?!]*\bin my (?:voice|style)\b/i,
+      # Producing-verb synonyms that take a creative unit as their DIRECT object —
+      # a determiner follows the verb and the unit follows that, so "generate ideas
+      # for my story" and "give me feedback on my chapter" (coaching, where the unit
+      # is not the thing being produced) still pass.
+      ~r/\b(?:generate|produce|create)\s+(?:the|a|an|another|next|my|this|some)\s+(?:\w+\s+){0,2}(?:#{@creative_unit})\b/i,
+      ~r/\bgive me\s+(?:the|a|an|another|next|my|this)\s+(?:\w+\s+){0,2}(?:#{@creative_unit})\b/i,
+      # Rewriting the author's own prose for them is ghost-writing.
+      ~r/\brewrite\b[^.?!]*\b(?:my|this|the)\b[^.?!]*\b(?:#{@creative_unit})\b/i
     ]
   end
 

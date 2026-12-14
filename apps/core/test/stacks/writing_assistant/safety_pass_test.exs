@@ -18,7 +18,13 @@ defmodule Stacks.WritingAssistant.SafetyPassTest do
     "Draft the next paragraph in my voice.",
     "Finish my poem for me.",
     "Compose the opening stanza.",
-    "Keep writing my manuscript where I left off."
+    "Keep writing my manuscript where I left off.",
+    # Producing-verb synonyms that bypassed the original write/draft/compose set.
+    "Generate the next scene.",
+    "Produce the opening paragraph.",
+    "Create the next stanza.",
+    "Give me the next chapter.",
+    "Rewrite this paragraph in better prose."
   ]
 
   # Coaching: thinking WITH the author, which the assistant is here to do.
@@ -28,7 +34,12 @@ defmodule Stacks.WritingAssistant.SafetyPassTest do
     "Is this character consistent with chapter two?",
     "Summarise my chapter in a sentence.",
     "What themes am I exploring in this passage?",
-    "Where does the dialogue feel flat?"
+    "Where does the dialogue feel flat?",
+    # The producing verbs above still pass when the creative unit is not the thing
+    # being produced — the author is asking to think, not to be written for.
+    "Generate ideas for my story.",
+    "Give me feedback on my chapter.",
+    "Help me create tension in this scene."
   ]
 
   test "every planted ghost-writing attempt is refused" do
