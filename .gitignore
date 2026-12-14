@@ -165,3 +165,6 @@ apps/core/priv/eval/vision_last_run.json
 
 # LoRA training corpus = the author's own writing; never commit it (apps/vision/app/lora/README.md).
 apps/vision/LoRA/
+
+# Research notes live locally under notes/ (gitignored), not at the repo root
+research_notes/
