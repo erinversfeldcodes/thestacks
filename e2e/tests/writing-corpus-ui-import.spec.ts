@@ -22,7 +22,7 @@ async function dismissOnboarding(page: Page): Promise<void> {
 }
 
 /**
- * Drives the corpus IMPORT UI end to end against the live preview (#654): an
+ * Drives the corpus IMPORT UI end to end against the live preview: an
  * author opens the writing-corpus page, picks a real Markdown file through the
  * file picker, imports it, and the imported work appears in their corpus list.
  *

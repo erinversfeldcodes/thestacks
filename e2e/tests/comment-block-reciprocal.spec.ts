@@ -3,7 +3,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { mintOrSkip, injectSession, apiCallFromPage, uniqueEmail } from "./helpers";
 
 /**
- * Reciprocal block filtering on a blog post's comment thread (#656).
+ * Reciprocal block filtering on a blog post's comment thread.
  *
  * `Blog.list_comments/2` hides a comment when `op.blocked_pair(viewer, author)`
  * is true — a block in EITHER direction, not only the one the viewer themselves

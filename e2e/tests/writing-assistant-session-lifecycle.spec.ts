@@ -61,7 +61,7 @@ async function sendTurnUntilReply(page: Page, prompt: string): Promise<number> {
 }
 
 /**
- * The writing-assistant session lifecycle, driven live (#653): an author holds a
+ * The writing-assistant session lifecycle, driven live: an author holds a
  * real dialogue turn in the blog editor, that turn opens a session, the session
  * shows up on the management page, and deleting it there removes it.
  *

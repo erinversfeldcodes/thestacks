@@ -83,7 +83,7 @@ const QUESTION =
   "much of the argument on its own?";
 
 /**
- * The do-not-retrieve redaction, driven live end to end (#655): a corpus chunk
+ * The do-not-retrieve redaction, driven live end to end: a corpus chunk
  * that a draft grounds on is cited by a real dialogue turn; once that chunk is
  * marked do-not-retrieve, the same draft's turn no longer cites it.
  *
@@ -104,7 +104,7 @@ const QUESTION =
  * asserted to be grounded in the corpus AND to cite the target phrase. Only then
  * is the chunk redacted and the turn repeated, so turn-2's *absence* of that
  * phrase is a change produced by the flag, not by an empty or failed turn (turn-2
- * is also asserted to have produced a real reply before its citations are checked).
+ * is also asserted to have reached a grounding verdict before its citations are checked).
  */
 test("marking a chunk do-not-retrieve drops it from a later turn's citations", async ({
   page,
@@ -194,6 +194,16 @@ test("marking a chunk do-not-retrieve drops it from a later turn's citations", a
   // Save (which would fire a nudge); just a second chat send on the same page.
   await sendTurnUntilReply(page, QUESTION);
   const turn2 = answeredExchanges.last();
+
+  // Turn 2 reached a real grounding VERDICT (not an error bubble or a refusal):
+  // the retrieval->grounding pipeline ran to completion on the identical input, so
+  // the citation change below is attributable to the flag, not to an empty or failed
+  // turn. The verdict may be ungrounded here (chunk 2 is unrelated by design), which
+  // is why we assert the base grounding badge, not a specific polarity.
+  await expect(
+    turn2.locator(".writing-assistant__grounding"),
+    "turn 2 produced a grounding verdict (pipeline ran, not a refusal or error)",
+  ).toBeVisible({ timeout: 10000 });
 
   // THE REDACTION: turn 2 no longer cites the redacted chunk's phrase.
   await expect(
