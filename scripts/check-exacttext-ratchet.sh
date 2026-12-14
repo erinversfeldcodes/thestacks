@@ -37,7 +37,10 @@ cd "$(dirname "$0")/.." || exit 1
 # (`hasNot [ Selector.text ... ]`) — exactText on a negative fails open, so this is
 # the legitimately-new containment the header permits. The two POSITIVE copy
 # assertions in the same test use exactText and do not count.
-MAX_SELECTOR_TEXT="${EXACTTEXT_MAX:-181}"
+# 181 -> 183: the corpus-import flow test adds two hasNot absence assertions on
+# copy; exactText on a negative fails open, so those stay Selector.text, while
+# the test's positive copy assertions use exactText.
+MAX_SELECTOR_TEXT="${EXACTTEXT_MAX:-183}"
 TESTS_ROOT="${EXACTTEXT_ROOT:-frontend/tests}"
 
 python3 - "$MAX_SELECTOR_TEXT" "$TESTS_ROOT" <<'PY'

@@ -116,7 +116,7 @@ suite =
                     |> ProgramTest.update (Corpus.GotFileUrl helloDataUrl)
                     |> ProgramTest.ensureViewHasNot [ Selector.text "Importing your document..." ]
                     |> ProgramTest.clickButton "Import"
-                    |> ProgramTest.expectViewHas [ Selector.text "Importing your document..." ]
+                    |> ProgramTest.expectViewHas [ Selector.exactText "Importing your document..." ]
         , test "a successful import re-fetches the works list" <|
             \() ->
                 ProgramTest.start () (corpusProgram seeded)
@@ -136,7 +136,7 @@ suite =
                     |> ProgramTest.simulateHttpResponse "POST" "/api/writing/import" (importError 500)
                     |> Expect.all
                         [ ProgramTest.expectViewHas
-                            [ Selector.text "That import did not go through. Check the file and try again." ]
+                            [ Selector.exactText "That import did not go through. Check the file and try again." ]
                         , ProgramTest.expectHttpRequests "GET"
                             "/api/writing/works"
                             (List.length >> Expect.equal 0)
@@ -148,11 +148,11 @@ suite =
                     -- Before the 403 the import form is on screen; afterwards it
                     -- is replaced by the consent prompt. The presence check makes
                     -- the absence check below non-vacuous.
-                    |> ProgramTest.ensureViewHas [ Selector.text "Import a document" ]
+                    |> ProgramTest.ensureViewHas [ Selector.exactText "Import a document" ]
                     |> ProgramTest.clickButton "Import"
                     |> ProgramTest.simulateHttpResponse "POST" "/api/writing/import" (importError 403)
                     |> Expect.all
-                        [ ProgramTest.expectViewHas [ Selector.text "enable the writing assistant" ]
+                        [ ProgramTest.expectViewHas [ Selector.exactText "enable the writing assistant" ]
                         , ProgramTest.expectViewHasNot [ Selector.text "Import a document" ]
                         ]
         ]
