@@ -46,7 +46,7 @@ ignore_missing_imports = true
 # installed for the document extractor but ships no py.typed marker. Declared
 # per-module so the gate keeps strict import checking everywhere else.
 [[tool.mypy.overrides]]
-module = ["sentence_transformers.*", "fitz.*"]
+module = ["sentence_transformers.*", "fitz.*", "docx.*", "ebooklib.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
