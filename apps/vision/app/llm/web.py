@@ -10,11 +10,15 @@ front door holds no GPU: it dispatches to the scale-to-zero `LLMModel` class via
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.services.hmac_auth import verify_hmac
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_MAX_TOKENS = 512
 
@@ -22,6 +26,11 @@ _DEFAULT_MAX_TOKENS = 512
 # upstream scale-to-zero model is what did not answer, so the caller may retry.
 # The body is `{"error": ...}` — the shape the core's client branches on.
 _UPSTREAM_FAILURE_STATUS = 502
+
+# A fixed, caller-safe failure message. The raised exception is logged
+# server-side; it is never placed in the response body, which would leak internal
+# detail (hostnames, stack frames) to an external caller.
+_UPSTREAM_FAILURE_MESSAGE = "gpu container unavailable"
 
 
 class CompleteRequest(BaseModel):
@@ -76,8 +85,12 @@ async def complete(body: CompleteRequest) -> CompleteResponse | JSONResponse:
     """
     try:
         text = await _complete(body.prompt, body.max_tokens)
-    except Exception as exc:
-        return JSONResponse(status_code=_UPSTREAM_FAILURE_STATUS, content={"error": str(exc)})
+    except Exception:
+        logger.exception("text-LLM dispatch failed")
+        return JSONResponse(
+            status_code=_UPSTREAM_FAILURE_STATUS,
+            content={"error": _UPSTREAM_FAILURE_MESSAGE},
+        )
     return CompleteResponse(text=text)
 
 

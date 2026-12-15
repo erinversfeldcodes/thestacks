@@ -35,6 +35,11 @@ _MAX_TOKENS_CEILING = 1024
 # rejection returns through the shared dependency.
 _UPSTREAM_FAILURE_STATUS = 502
 
+# A fixed, caller-safe failure message. The raised exception is logged
+# server-side; it is never placed in the response body, which would leak internal
+# detail (hostnames, stack frames) to an external caller.
+_UPSTREAM_FAILURE_MESSAGE = "gpu container unavailable"
+
 # A warm A10G answers a 256-token turn in a few seconds; a cold one pays a
 # minute-plus model load. So if `/respond` has not answered within this budget,
 # the GPU is almost certainly cold-starting rather than slow — return a distinct
@@ -175,8 +180,12 @@ async def respond(body: RespondRequest) -> RespondResponse | JSONResponse:
             status_code=_WARMING_STATUS,
             content={"error": "warming", "retry_after_seconds": _COLD_START_ESTIMATE_S},
         )
-    except Exception as exc:
-        return JSONResponse(status_code=_UPSTREAM_FAILURE_STATUS, content={"error": str(exc)})
+    except Exception:
+        logger.exception("dialogue dispatch failed")
+        return JSONResponse(
+            status_code=_UPSTREAM_FAILURE_STATUS,
+            content={"error": _UPSTREAM_FAILURE_MESSAGE},
+        )
     return RespondResponse(text=text)
 
 

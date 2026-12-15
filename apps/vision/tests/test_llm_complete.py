@@ -115,7 +115,9 @@ def test_complete_maps_a_dispatch_failure_to_502_with_error() -> None:
         patch(
             "app.llm.web._complete",
             new_callable=AsyncMock,
-            side_effect=RuntimeError("gpu container unavailable"),
+            side_effect=RuntimeError(
+                "gpu container unavailable: ConnectionError to 10.42.0.7:8000"
+            ),
         ),
         TestClient(app) as client,
     ):
@@ -125,7 +127,11 @@ def test_complete_maps_a_dispatch_failure_to_502_with_error() -> None:
     body = resp.json()
     assert "error" in body
     assert "text" not in body
-    assert "gpu container unavailable" in body["error"]
+    # The raised exception's detail must never reach an external caller: the body
+    # is a fixed generic message, not the exception's text (which here carries an
+    # internal host:port that must not leak).
+    assert body["error"] == "gpu container unavailable"
+    assert "10.42.0.7" not in body["error"]
 
 
 def test_health_is_unauthenticated_and_dispatches_no_model() -> None:
