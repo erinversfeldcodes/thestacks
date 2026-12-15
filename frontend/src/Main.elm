@@ -2096,39 +2096,60 @@ update msg model =
                 newRoute =
                     Route.fromUrl url
 
-                transition =
-                    Just (transitionClass model.route newRoute)
+                -- A first blog-draft save swaps /blog/new → /blog/:id/edit via
+                -- `Nav.replaceUrl` (BlogEditor.DraftUrlReady), which lands here.
+                -- Re-initing would discard the editor state that swap exists to
+                -- preserve — its "Draft saved!" confirmation, the just-typed body
+                -- and the assistant chat — and refetch a post the author already
+                -- holds. This transition is reachable ONLY via that swap (a reader
+                -- cannot type their way from /blog/new to a specific
+                -- /blog/:id/edit), so formalise the URL and keep the page.
+                isDraftUrlFormalization =
+                    case ( model.page, model.route, newRoute ) of
+                        ( PageBlogEditor _, Route.BlogNew, Route.BlogEdit _ ) ->
+                            True
 
-                ( page, cmd ) =
-                    initPage model.config
-                        newRoute
-                        (originOf url)
-                        (currentAuth model.auth)
-                        (sessionCredentials model)
-                        (Just model.route)
-                        model.arrival
-                        |> applyPendingUndo model.pendingUndo
-                        |> applyArrival (arrivedParam url)
+                        _ ->
+                            False
             in
-            ( { model
-                | url = url
-                , route = newRoute
-                , page = page
-                , previousRoute = Just model.route
-                , pendingUndo = Nothing
-                , transition = transition
-                , redirectAfterLogin =
-                    redirectAfterNavigation
-                        { arrivingAt = newRoute
-                        , leaving = model.route
-                        , sessionExpiring = Login.isSessionExpiry model.arrival
-                        , auth = currentAuth model.auth
-                        }
-                , userMenu = UserMenu.init
-                , arrival = consumeArrival page model.arrival
-              }
-            , cmd
-            )
+            if isDraftUrlFormalization then
+                ( { model | url = url, route = newRoute }, Cmd.none )
+
+            else
+                let
+                    transition =
+                        Just (transitionClass model.route newRoute)
+
+                    ( page, cmd ) =
+                        initPage model.config
+                            newRoute
+                            (originOf url)
+                            (currentAuth model.auth)
+                            (sessionCredentials model)
+                            (Just model.route)
+                            model.arrival
+                            |> applyPendingUndo model.pendingUndo
+                            |> applyArrival (arrivedParam url)
+                in
+                ( { model
+                    | url = url
+                    , route = newRoute
+                    , page = page
+                    , previousRoute = Just model.route
+                    , pendingUndo = Nothing
+                    , transition = transition
+                    , redirectAfterLogin =
+                        redirectAfterNavigation
+                            { arrivingAt = newRoute
+                            , leaving = model.route
+                            , sessionExpiring = Login.isSessionExpiry model.arrival
+                            , auth = currentAuth model.auth
+                            }
+                    , userMenu = UserMenu.init
+                    , arrival = consumeArrival page model.arrival
+                  }
+                , cmd
+                )
 
         TransitionEnded animationName ->
             ( { model
