@@ -292,12 +292,39 @@ if config_env() == :prod do
     forgeable. Generate with: openssl rand -base64 48
     """
 
+  # Postgrex 0.20+ strictly validates several connection options, and Ecto parses
+  # a URL's query string into those opts AS STRINGS. A Neon connstring carries
+  # `?sslmode=require&channel_binding=require`, so `channel_binding` reaches
+  # Postgrex as the string "require", which it rejects with
+  # `ArgumentError: expected :channel_binding to be :prefer, :require or :disable`.
+  # Both are libpq params Postgrex does not consume — TLS is configured by `ssl:`
+  # below and channel binding is negotiated automatically — so strip them, keeping
+  # any other query params (e.g. a Neon `options=endpoint=…`).
+  strip_libpq_query = fn
+    nil ->
+      nil
+
+    url ->
+      uri = URI.parse(url)
+
+      case uri.query do
+        nil ->
+          url
+
+        query ->
+          kept = query |> URI.decode_query() |> Map.drop(["channel_binding", "sslmode"])
+          URI.to_string(%{uri | query: if(kept == %{}, do: nil, else: URI.encode_query(kept))})
+      end
+  end
+
   database_url =
     System.get_env("DATABASE_URL") ||
       raise """
       environment variable DATABASE_URL is missing.
       For example: ecto://USER:PASS@HOST/DATABASE
       """
+
+  database_url = strip_libpq_query.(database_url)
 
   maybe_ipv6 = if System.get_env("ECTO_IPV6") in ~w(true 1), do: [:inet6], else: []
 
@@ -326,7 +353,7 @@ if config_env() == :prod do
   # (`stacks_app=arwd`), and there are zero sequences needing USAGE. The
   # `:deployed_only` role suite asserts the same against a real stack — run it
   # against the target before flipping the secret, not after.
-  app_database_url = System.get_env("APP_DATABASE_URL") || database_url
+  app_database_url = strip_libpq_query.(System.get_env("APP_DATABASE_URL") || database_url)
 
   # Pool sizes are dimensioned for the real workload (a handful of users +
   # probe traffic on a scale-to-zero app), and their sum must stay under the
