@@ -518,6 +518,8 @@ test.describe("Settings — Hub layout & navigation", () => {
     { label: "Notifications", path: "/settings/notifications" },
     { label: "Privacy & consent", path: "/settings/privacy" },
     { label: "Audit Log", path: "/settings/audit-log" },
+    { label: "Writing assistant", path: "/settings/writing-assistant" },
+    { label: "Writing corpus", path: "/settings/writing-corpus" },
     { label: "Your Data Insights", path: "/me/insights" },
   ];
 
