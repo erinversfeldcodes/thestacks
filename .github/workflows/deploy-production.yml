@@ -80,6 +80,10 @@ jobs:
       INVITE_ONLY_REGISTRATION: "true"
       MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      # Gated Hugging Face base model (dialogue) baked into the Modal image;
+      # deploy-stack.sh's prod branch reads a bare HUGGING_FACE_PROD and aborts
+      # the deploy before anything ships without it.
+      HUGGING_FACE_PROD: ${{ secrets.HUGGING_FACE_PROD }}
       GUARDIAN_SECRET_KEY: ${{ secrets.GUARDIAN_SECRET_KEY }}
       BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
       SEARXNG_SECRET_KEY: ${{ secrets.SEARXNG_SECRET_KEY }}

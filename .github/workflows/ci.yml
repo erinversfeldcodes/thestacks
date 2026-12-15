@@ -1267,6 +1267,12 @@ jobs:
       SCRAPER_HMAC_SECRET: ${{ secrets.SCRAPER_HMAC_SECRET }}
       MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      # Gated Hugging Face base model (dialogue) baked into the Modal image.
+      # deploy-stack.sh reads a bare HUGGING_FACE_PREVIEW on a preview (and
+      # HUGGING_FACE_PROD on prod); without this mapping the secret exists but
+      # never reaches the job env, and the deploy bails before the vision deploy.
+      HUGGING_FACE_PREVIEW: ${{ secrets.HUGGING_FACE_PREVIEW }}
+      HUGGING_FACE_PROD: ${{ secrets.HUGGING_FACE_PROD }}
       GUARDIAN_SECRET_KEY: ${{ secrets.GUARDIAN_SECRET_KEY }}
       BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
       SEARXNG_SECRET_KEY: ${{ secrets.SEARXNG_SECRET_KEY }}
