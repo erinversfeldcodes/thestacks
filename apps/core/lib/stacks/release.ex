@@ -74,7 +74,28 @@ defmodule Stacks.Release do
     case System.get_env("DATABASE_URL") do
       nil -> []
       "" -> []
-      url -> [url: url]
+      url -> [url: sanitize_url(url)]
+    end
+  end
+
+  # Mirrors the strip in config/runtime.exs. A Neon connstring carries
+  # `?channel_binding=require&sslmode=require`; Ecto turns those into string repo
+  # opts and Postgrex 0.20+ rejects a string `:channel_binding` with an
+  # `ArgumentError` at connect. They are libpq-only params Postgrex does not use,
+  # so drop them (keeping any other query params). This path writes the repo
+  # `url:` EXPLICITLY, overriding the already-sanitised runtime.exs config, so it
+  # must sanitise too — the deployed release_command migrate connects through here.
+  @spec sanitize_url(String.t()) :: String.t()
+  defp sanitize_url(url) do
+    uri = URI.parse(url)
+
+    case uri.query do
+      nil ->
+        url
+
+      query ->
+        kept = query |> URI.decode_query() |> Map.drop(["channel_binding", "sslmode"])
+        URI.to_string(%{uri | query: if(kept == %{}, do: nil, else: URI.encode_query(kept))})
     end
   end
 
