@@ -1281,6 +1281,11 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+      # Without this, deploy-stack.sh falls back to STORAGE_BACKEND=local
+      # (/app/uploads), whose byte-PUT 500s on the preview — which skips the
+      # vision warmup and fails every upload spec at its "Reading your photo…"
+      # wait. A preview-only bucket, never production's.
+      R2_PREVIEW_BUCKET_NAME: ${{ secrets.R2_PREVIEW_BUCKET_NAME }}
       STACKS_APP_DB_PASSWORD: ${{ secrets.STACKS_APP_DB_PASSWORD }}
       # ⚖️ PREFERRED BY deploy-stack.sh WHEN SET, so a preview stops sharing
       # production's role credential. Staging and prod are separate Neon
