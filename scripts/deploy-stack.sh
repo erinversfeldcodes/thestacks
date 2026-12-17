@@ -1761,6 +1761,7 @@ for img in "${warmup_canaries[@]}"; do
                 -X PUT "${upload_url}" \
                 -b "${WARMUP_JAR}" \
                 -H "X-CSRF-Token: ${WARMUP_PROOF}" \
+                -H "Authorization: Bearer ${smoke_token}" \
                 -H "Content-Type: image/jpeg" \
                 --data-binary "@${img}" 2>/dev/null || true)"
         else
