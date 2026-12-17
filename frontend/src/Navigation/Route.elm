@@ -43,6 +43,8 @@ type Route
     | SettingsPassword
     | SettingsNotifications
     | SettingsAuditLog
+    | SettingsWritingAssistant
+    | SettingsCorpus
     | Insights
     | CostTransparency
     | Metrics
@@ -61,6 +63,7 @@ type Route
     | BlogNew
     | BlogEdit String
     | BlogPost String
+    | BlogMine
     | Feedback
     | AdminSourceApproval
     | AdminInvites
@@ -96,9 +99,11 @@ parser =
         , Parser.map SettingsProfile (s "settings" </> s "profile")
         , Parser.map SettingsPassword (s "settings" </> s "password")
         , Parser.map SettingsNotifications (s "settings" </> s "notifications")
-        , -- Consent folded into Privacy (#318 TR-4): the legacy path resolves
+        , -- Consent folded into Privacy: the legacy path resolves
           Parser.map SettingsPrivacy (s "settings" </> s "consent")
         , Parser.map SettingsAuditLog (s "settings" </> s "audit-log")
+        , Parser.map SettingsWritingAssistant (s "settings" </> s "writing-assistant")
+        , Parser.map SettingsCorpus (s "settings" </> s "writing-corpus")
         , Parser.map Insights (s "me" </> s "insights")
         , Parser.map SettingsProfile (s "settings")
         , Parser.map CostTransparency (s "costs")
@@ -116,6 +121,7 @@ parser =
         , Parser.map SettingsPrivacy (s "settings" </> s "privacy")
         , Parser.map BlogNew (s "blog" </> s "new")
         , Parser.map BlogEdit (s "blog" </> string </> s "edit")
+        , Parser.map BlogMine (s "blog" </> s "mine")
         , Parser.map BlogPost (s "blog" </> string)
         , Parser.map BlogArchive (s "blog")
         , Parser.map Feedback (s "feedback")
@@ -194,6 +200,12 @@ toPath route =
         SettingsAuditLog ->
             "/settings/audit-log"
 
+        SettingsWritingAssistant ->
+            "/settings/writing-assistant"
+
+        SettingsCorpus ->
+            "/settings/writing-corpus"
+
         Insights ->
             "/me/insights"
 
@@ -247,6 +259,9 @@ toPath route =
 
         BlogPost postId ->
             "/blog/" ++ postId
+
+        BlogMine ->
+            "/blog/mine"
 
         Feedback ->
             "/feedback"
@@ -393,6 +408,12 @@ toPattern route =
         SettingsAuditLog ->
             toPath SettingsAuditLog
 
+        SettingsWritingAssistant ->
+            toPath SettingsWritingAssistant
+
+        SettingsCorpus ->
+            toPath SettingsCorpus
+
         Insights ->
             toPath Insights
 
@@ -437,6 +458,9 @@ toPattern route =
 
         BlogNew ->
             toPath BlogNew
+
+        BlogMine ->
+            toPath BlogMine
 
         Feedback ->
             toPath Feedback
@@ -485,6 +509,12 @@ isSettingsRoute route =
             True
 
         SettingsAuditLog ->
+            True
+
+        SettingsWritingAssistant ->
+            True
+
+        SettingsCorpus ->
             True
 
         Insights ->
