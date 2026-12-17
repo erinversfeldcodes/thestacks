@@ -220,6 +220,16 @@ test("box 4 — a failed Load more on the blog archive is visible to the reader"
 
   await page.goto("/blog");
 
+  // A freshly-minted E2E user lands on the "Welcome to The Stacks" onboarding
+  // overlay, which covers the archive and intercepts the Load more click.
+  // Dismiss it the way the rest of the suite does before interacting.
+  const overlay = page.getByTestId("onboarding-overlay");
+  await overlay.waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
+  if (await overlay.isVisible().catch(() => false)) {
+    await overlay.getByTestId("onboarding-skip-btn").click();
+    await expect(overlay).toHaveCount(0);
+  }
+
   const loadMore = page.locator(".blog-archive__load-more button");
   await expect(loadMore, "a Load more control is present").toBeVisible({
     timeout: 20_000,
