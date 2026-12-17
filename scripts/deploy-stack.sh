@@ -1826,9 +1826,15 @@ elif [[ ${#warmup_ids[@]} -gt 0 ]]; then
     echo "    Waiting up to 180s for terminal status (resolved|rejected)..."
 
     probe_log="$(mktemp)"
+    # The stream is on the standard `:authenticated` pipeline — the bespoke
+    # `?token=` SSE auth was removed, and the SPA's EventSource authenticates
+    # with the same-origin session cookie. curl can send the header EventSource
+    # cannot, so the probe authenticates with the smoke login's Bearer (the same
+    # token init/commit above used); a `?token=` query param is ignored now.
     (curl -4 -sN --max-time 180 \
         -H "Accept: text/event-stream" \
-        "${CORE_URL}/api/upload/${probe_id}/stream?token=${smoke_token}" 2>/dev/null \
+        -H "Authorization: Bearer ${smoke_token}" \
+        "${CORE_URL}/api/upload/${probe_id}/stream" 2>/dev/null \
         > "${probe_log}") &
     probe_pid=$!
 
@@ -1863,7 +1869,7 @@ elif [[ ${#warmup_ids[@]} -gt 0 ]]; then
         echo "PASS probe: vision pipeline reached 'rejected' for ${probe_id} (pipeline functional)"
     else
         echo "FAIL probe: vision pipeline did NOT reach a terminal status within 180s" >&2
-        echo "  Last 20 lines of SSE stream from ${CORE_URL}/api/upload/${probe_id}/stream?token=<JWT>:" >&2
+        echo "  Last 20 lines of SSE stream from ${CORE_URL}/api/upload/${probe_id}/stream:" >&2
         tail -20 "${probe_log}" >&2 || true
         echo "" >&2
         echo "  Investigate: Modal logs for ${MODAL_APP} (modal app logs --app ${MODAL_APP})," >&2
