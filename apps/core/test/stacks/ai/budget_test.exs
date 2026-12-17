@@ -339,6 +339,44 @@ defmodule Stacks.AI.BudgetTest do
                        "nothing can alarm on it"
     end
 
+    test "a dropped charge is not counted in the recorded-cost series" do
+      dropped_id = "cost-recorded-drop-#{inspect(make_ref())}"
+      recorded_id = "cost-recorded-emit-#{inspect(make_ref())}"
+      test_pid = self()
+
+      :telemetry.attach(
+        dropped_id,
+        [:stacks, :budget, :charge_dropped],
+        fn _e, _m, meta, _c -> send(test_pid, {:charge_dropped, meta}) end,
+        nil
+      )
+
+      :telemetry.attach(
+        recorded_id,
+        [:stacks, :budget, :cost_recorded],
+        fn _e, meas, _meta, _c -> send(test_pid, {:cost_recorded, meas}) end,
+        nil
+      )
+
+      on_exit(fn ->
+        :telemetry.detach(dropped_id)
+        :telemetry.detach(recorded_id)
+      end)
+
+      overflow = 9_223_372_036_854_775_808
+      :ok = Budget.record_cost(:together, overflow)
+
+      # The ledger refuses an over-int64 amount, so the charge alarms as a drop.
+      assert_receive {:charge_dropped, %{provider: "together"}}, 1_000
+
+      # It must NOT also land in `cost_recorded`: a cumulative sum a transparency
+      # dashboard reports as spend cannot carry an amount the ledger never
+      # recorded and could never hold. Matching the exact overflow keeps this
+      # robust against a concurrent real charge — only the overflow path uses
+      # this value, and after the fix it emits no recorded-cost event at all.
+      refute_receive {:cost_recorded, %{amount_micro_cents: ^overflow}}, 200
+    end
+
     # ⛔ THE LABEL IS BOUNDED, which is why this emit lives here and not in the
     # ledger. It was emitted from `Spend` on raw `to_string(provider)` while
     # every other `provider`-tagged budget series goes through

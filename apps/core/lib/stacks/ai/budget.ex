@@ -97,26 +97,33 @@ defmodule Stacks.AI.Budget do
         %{count: 1},
         %{provider: bounded_provider(provider)}
       )
-    end
-
-    # ⚖️ Emitted here rather than from a GenServer, which is where it used to
-    # live and the only thing that process did that nothing else does.
-    :telemetry.execute(
-      [:stacks, :budget, :cost_recorded],
-      # ⛔ `amount_micro_cents`, NOT `amount_cents`. This measurement was named
-      # `amount_cents` while carrying micro-cents, and the lie travelled: a
-      # PUBLIC Prometheus metric `…_amount_cents` and the platform-ops money
-      # panel that divides it by 100 for dollars were both reporting 100,000×
-      # the real spend, on a dashboard whose stated purpose is transparency
-      # about what this costs to run.
+    else
+      # ⚖️ Emitted here rather than from a GenServer, which is where it used to
+      # live and the only thing that process did that nothing else does.
       #
-      # ⚖️ Renamed rather than converted. Converting to cents at the emit would
-      # round every individual call to zero — a Together completion costs a
-      # fraction of a cent, which is the entire reason the ledger meters in
-      # micro-cents — so a cents-shaped metric is either wrong or blank.
-      %{amount_micro_cents: micro_cents},
-      %{provider: bounded_provider(provider)}
-    )
+      # ⛔ ONLY on the recorded path — in the `else`, not unconditionally. A
+      # dropped charge was NOT written to the ledger, so counting it in this
+      # `cost_recorded` sum (which a transparency dashboard reports as spend)
+      # overcounts; and an over-int64 drop the ledger refuses would pollute the
+      # cumulative sum with a value it can never hold. The drop is made
+      # alarmable through its own counter above instead.
+      :telemetry.execute(
+        [:stacks, :budget, :cost_recorded],
+        # ⛔ `amount_micro_cents`, NOT `amount_cents`. This measurement was named
+        # `amount_cents` while carrying micro-cents, and the lie travelled: a
+        # PUBLIC Prometheus metric `…_amount_cents` and the platform-ops money
+        # panel that divides it by 100 for dollars were both reporting 100,000×
+        # the real spend, on a dashboard whose stated purpose is transparency
+        # about what this costs to run.
+        #
+        # ⚖️ Renamed rather than converted. Converting to cents at the emit would
+        # round every individual call to zero — a Together completion costs a
+        # fraction of a cent, which is the entire reason the ledger meters in
+        # micro-cents — so a cents-shaped metric is either wrong or blank.
+        %{amount_micro_cents: micro_cents},
+        %{provider: bounded_provider(provider)}
+      )
+    end
 
     :ok
   end
