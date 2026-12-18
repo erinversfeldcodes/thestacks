@@ -16,6 +16,11 @@ Strategy (every example carries its ground-truth title/author as the label):
 Output: `<out>/images/*.jpg` + `<out>/metadata.jsonl`, one object per line:
   {"image": "images/0001.jpg", "books": [{"title": ..., "author": ...}], "tag": "<stratum>"}
 
+⚠️ POSITIVES ONLY. A synthetic-only, all-positive corpus regressed the eval by 5
+points (it forgets the "not a book" class) and did not fix multi-book. Append real
+hard examples AND negatives ({"books": []}) to the metadata.jsonl this writes —
+see app/vision_lora/README.md "Samples needed".
+
 NEVER commit the built dataset (images or metadata) — it is derived training data,
 regenerated on demand, and kept out of the repo like the text-LoRA corpus.
 """

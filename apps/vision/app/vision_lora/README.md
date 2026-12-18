@@ -10,6 +10,16 @@ the model is not resolution-starved), **grounding is already built**
 barely helps** (7B is only +2 overall and *also* 0/1 on multi-book). A LoRA
 trained on the hard cases is the remaining lever.
 
+> 🔴 **RESULT — first attempt (synthetic-only corpus): 79/122, a 5-point
+> REGRESSION.** An all-positive corpus of OL covers + augmentation taught the
+> model to call everything a book: `negative` 20→18 and `book_adjacent` 5→2 are
+> the *entire* −5, while `multiple_books` stayed 0/1 — the synthetic side-by-side
+> composites never taught the real target. Two load-bearing lessons for the
+> corpus: **(1) negatives are mandatory** (an all-positive corpus forgets the
+> "not a book" class), and **(2) real hard examples are required** — augmented
+> clean covers are not the real degraded / multi-book distribution. See
+> **Samples needed** before adding data.
+
 > ⚠️ This is a SEPARATE, from-scratch pipeline. `app/lora/` is the **writing
 > assistant's** text voice adapter (Llama-3.1-8B) — unrelated to vision.
 
@@ -32,6 +42,47 @@ mix eval.vision      THE SHIP GATE — the existing eval, not a metric in here. 
                      it against the adapter variant; SHIP only if it beats 84/122
                      with NO stratum regressing (protect clear_cover 22/22).
 ```
+
+## Samples needed (read before adding real examples)
+
+The synthetic builder gives VOLUME and the easy transforms; it does NOT give what
+the model is actually weak at. The regression above is the proof — real, labelled
+hard examples, and **negatives above all**, are what the corpus needs.
+
+Each example is one line in `metadata.jsonl` beside its image under `images/`:
+
+```json
+{"image": "images/real_0001.jpg", "books": [{"title": "The Idiot", "author": "Elif Batuman"}], "tag": "book_adjacent"}
+{"image": "images/real_0002.jpg", "books": [], "tag": "negative"}
+```
+
+The trainer already handles `books: []` (it trains the model to answer
+`{"books": []}`), so negatives need **no code** — just the entries.
+
+Priority order for real examples (most valuable first):
+
+1. **Negatives — REQUIRED.** Real non-book photos — objects, scenes, non-book
+   screenshots, and book-LOOKALIKES (DVD spines, board-game boxes, notebooks) —
+   labelled `books: []`. The −5 regression was entirely the missing negative
+   class. Aim for negatives ≈ **15–20% of the whole corpus** (mirrors the eval's
+   20/122). A few dozen negatives against ~3 000 synthetic positives is still
+   effectively all-positive and will regress again.
+2. **Real multi-book photos** — the actual target the synthetic composites failed
+   (`multiple_books` stayed 0/1): several real books in one frame, each labelled.
+3. **Real degraded / illegible** (blur, glare, dark) and **stylised typography**
+   covers — the weak strata augmentation only approximates.
+4. A few **clean covers / reversed shots** as anchors (the model is already strong
+   here; a handful keeps it from drifting).
+
+**Balance matters more than volume.** Mirror the eval's strata proportions, and
+don't let the synthetic positives swamp the real data — either cap the synthetic
+side (`--n-books` low, e.g. 60–100 → ~500–900 examples) or add real examples in
+the hundreds. Build the synthetic base first, then append the real lines to the
+same `metadata.jsonl` and drop the images in `images/`.
+
+⛔ **Never** use an eval image or an eval title (`apps/core/priv/eval/vision_corpus.exs`)
+as a training example — it is the only gate, and training on it fakes a pass. The
+builder enforces this for OL titles; keep it in mind for hand-added real photos.
 
 ## Run it
 
@@ -59,8 +110,11 @@ cd apps/vision
 - **The vision tower is frozen.** Only the language model gets a LoRA — this
   preserves the strong cover reading we must not lose, and cuts both GPU memory
   and catastrophic-forgetting risk.
-- **Anti-forgetting:** low rank, few epochs, and the `clear_cover` examples ride
-  in the same corpus, so the adapter cannot trade 22/22 clean for the weak tail.
+- **Anti-forgetting:** low rank, few epochs, the `clear_cover` examples ride in
+  the same corpus, AND a healthy proportion of NEGATIVE (non-book) examples.
+  Without negatives the adapter forgets the "not a book" class — that was the
+  entire measured −5 regression (see **RESULT** above). Negatives are not
+  optional; they are the anti-forgetting mechanism that matters most here.
 - **The ship gate is the existing `mix eval.vision`,** not a second metric that
   could drift from it. Promotion is deliberate and eval-gated, never automatic;
   RAG/grounding + the 4B base stay the default if the adapter does not clear it.
