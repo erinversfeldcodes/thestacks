@@ -807,10 +807,16 @@ print(urls[0] if urls else '')
     # are "a mix task run against the preview branch in prod mode", and the
     # five preceding failures in this file were each one variable missing from
     # one such list. One array means the next task added here cannot be short.
+    # ⚖️ Score concurrently. Serial scoring of the 122-image corpus is
+    # ~24 min of the deploy job's 60-min budget — the single biggest step — and
+    # the task's own docs are explicit that concurrency moves only the latency
+    # columns it records, never the per-stratum accuracy the gate reads. Held
+    # under the vision cls's `max_containers=10` so the batch never queues.
     EVAL_OUT="$(cd "$REPO_ROOT" && \
             env "${preview_mix_env[@]}" \
             VISION_SERVICE_URL="${VISION_SERVICE_URL}" \
             EVAL_VISION_REQUIRED=1 \
+            EVAL_VISION_CONCURRENCY="${EVAL_VISION_CONCURRENCY:-6}" \
             mix eval.vision 2>&1)" || EVAL_RC=$?
     printf '%s\n' "$EVAL_OUT"
     if [[ "$EVAL_RC" -ne 0 ]]; then
