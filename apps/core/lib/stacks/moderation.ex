@@ -368,7 +368,20 @@ defmodule Stacks.Moderation do
 
     Enum.each(outcomes, &emit_resolution_outcome/1)
 
-    resolved = for {:resolved, book} <- outcomes, do: book
+    # Canonical, deterministic order for a multi-book result. The VLM lists the
+    # books it finds in a non-deterministic order run-to-run, and the async
+    # resolver can complete them in any order on top of that — so the identified
+    # set was a moving target for the repeatability gate and for diffs. Order by
+    # the resolved (canonical) ISBN, the stable identity each book was accepted
+    # under, so the same photo yields the same order every time.
+    resolved =
+      for {:resolved, isbn, book} <- outcomes, do: {isbn, book}
+
+    resolved =
+      resolved
+      |> Enum.sort_by(fn {isbn, _book} -> normalise_isbn(isbn) end)
+      |> Enum.map(fn {_isbn, book} -> book end)
+
     rejected = for {:rejected, candidate_id, reason} <- outcomes, do: {candidate_id, reason}
 
     case resolved do
@@ -394,7 +407,7 @@ defmodule Stacks.Moderation do
     :task_exit
   ]
 
-  defp emit_resolution_outcome({:resolved, _book}), do: emit_resolution(:resolved)
+  defp emit_resolution_outcome({:resolved, _isbn, _book}), do: emit_resolution(:resolved)
 
   defp emit_resolution_outcome({:rejected, _candidate_id, reason}),
     do: emit_resolution(whitelist_resolution_reason(reason))
@@ -438,7 +451,7 @@ defmodule Stacks.Moderation do
       {:ok, isbn, metadata} ->
         case store_book(isbn, metadata, context) do
           {:ok, book} ->
-            {:resolved, book}
+            {:resolved, isbn, book}
 
           {:error, reason} ->
             Logger.warning(
