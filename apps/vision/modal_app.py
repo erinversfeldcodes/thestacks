@@ -46,6 +46,13 @@ VISION_DTYPE = os.environ.get("VISION_DTYPE", "float16")
 _max_px = os.environ.get("VISION_MAX_PIXELS")
 VISION_MAX_PIXELS = int(_max_px) if _max_px else None
 
+# When set, serve a fine-tuned LoRA adapter on top of the base model (the
+# title-extraction adapter from app/vision_lora/). Unset = base-model-only, the
+# default, so prod stays on the measured baseline until an adapter clears the
+# eval gate. The path lives on the stacks-vision-lora-adapters volume, which is
+# mounted ONLY when this is set (below). peft rides in via VISION_EXTRA_PIPS=peft.
+VISION_LORA_ADAPTER = os.environ.get("VISION_LORA_ADAPTER")
+
 # ⛔ DECORATOR ARGUMENTS BIND AT DEPLOY TIME; FUNCTION BODIES DO NOT. Modal
 # re-imports this module inside the build and runtime containers, where the
 # VISION_* variables above re-resolve against a container environment that
@@ -74,6 +81,10 @@ _ENV_OVERRIDES = {
         # into the GPU image left a deploy-time VISION_SINGLE_DISPATCH=0 inert on
         # the front door — the documented two-call fallback silently did nothing.
         ("VISION_SINGLE_DISPATCH", os.environ.get("VISION_SINGLE_DISPATCH")),
+        # The adapter path, baked so the runtime container re-reads it (the same
+        # re-import gotcha as the knobs above); the volume it lives on is mounted
+        # only when this is set.
+        ("VISION_LORA_ADAPTER", os.environ.get("VISION_LORA_ADAPTER")),
     )
     if v
 }
@@ -344,10 +355,20 @@ if _SNAPSHOT:
     _cls_kwargs["enable_memory_snapshot"] = True
     _cls_kwargs["experimental_options"] = {"enable_gpu_snapshot": True}
 
+# Mount the adapter volume ONLY when serving an adapter, so a baseline deploy
+# gets no extra mount and no dependency on the volume existing. from_name is not
+# called at all in the default path (short-circuited by the falsy adapter).
+_lora_volumes: dict[Any, Any] = (
+    {"/adapters": modal.Volume.from_name("stacks-vision-lora-adapters")}
+    if VISION_LORA_ADAPTER
+    else {}
+)
+
 
 @app.cls(
     gpu=VISION_GPU,
     image=image,
+    volumes=_lora_volumes,
     max_containers=10,
     timeout=300,
     **_cls_kwargs,
@@ -468,6 +489,19 @@ class VisionModel:
         model_cls = getattr(transformers, _model_class_name(MODEL_NAME))
         self.model = model_cls.from_pretrained(MODEL_NAME, **load_kwargs)
 
+        # ⬛ Serve the fine-tuned title-extraction adapter on top of the base,
+        # when configured. merge_and_unload folds the LoRA into the weights so
+        # inference pays no PEFT overhead; unset (the default) leaves the base
+        # model exactly as the baseline eval measured it. peft is present only in
+        # the adapter variant's image (VISION_EXTRA_PIPS=peft), so the import is
+        # inside the guard.
+        if VISION_LORA_ADAPTER:
+            from peft import PeftModel
+
+            self.model = PeftModel.from_pretrained(
+                self.model, VISION_LORA_ADAPTER
+            ).merge_and_unload()
+
         # ⬛ REPORTED, NOT ASSUMED — AND PRINTED, NOT LOGGED. The first version
         # of this line used `logger.info` with no handler configured in the
         # container, so it never emitted anywhere: the one observability line
@@ -499,6 +533,7 @@ class VisionModel:
             f"requested_dtype={VISION_DTYPE} "
             f"actual_dtype={getattr(self.model, 'dtype', 'unknown')} "
             f"max_pixels={VISION_MAX_PIXELS or 'processor default'} "
+            f"adapter={VISION_LORA_ADAPTER or 'none'} "
             f"devices={devices}",
             flush=True,
         )
