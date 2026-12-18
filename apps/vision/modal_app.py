@@ -711,7 +711,6 @@ _fastapi_image = (
         "python-docx==1.2.0",
         "ebooklib==0.21",
     )
-    .add_local_dir(str(_VISION_DIR / "app"), remote_path="/app/app")
 )
 
 # The front door runs in THIS image, and reads VISION_SINGLE_DISPATCH /
@@ -721,8 +720,18 @@ _fastapi_image = (
 # in the front-door container and the documented fallback was inert. The extra
 # GPU-only keys (VISION_GPU/DTYPE/MAX_PIXELS) are harmless here — the front door
 # does not read them.
+#
+# ⛔ env() BEFORE add_local_dir, NOT AFTER. Modal forbids any build step after
+# `add_local_*` (it would force a full image rebuild on every local-file edit)
+# and `.env()` is a build step — so with a knob overridden (_ENV_OVERRIDES
+# non-empty) a trailing `.env()` made EVERY experiment deploy fail with "tried
+# to run a build step after add_local_*", while an unparameterised deploy
+# skipped the `if` and never hit it: the four-knob harness was silently broken
+# for the one thing it exists to do. add_local_dir therefore stays LAST.
 if _ENV_OVERRIDES:
     _fastapi_image = _fastapi_image.env(dict(_ENV_OVERRIDES))
+
+_fastapi_image = _fastapi_image.add_local_dir(str(_VISION_DIR / "app"), remote_path="/app/app")
 
 
 @app.function(
