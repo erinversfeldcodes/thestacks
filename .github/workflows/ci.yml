@@ -1286,6 +1286,13 @@ jobs:
       # vision warmup and fails every upload spec at its "Reading your photo…"
       # wait. A preview-only bucket, never production's.
       R2_PREVIEW_BUCKET_NAME: ${{ secrets.R2_PREVIEW_BUCKET_NAME }}
+      # Skip the slow, inference-heavy `mix eval.vision` scoring when this push
+      # did not touch apps/vision: the model is unchanged, so the score is
+      # unchanged, and re-scoring it just burns wall-clock toward the 60-min cap
+      # (the recent deploy-preview cancels were all on non-vision pushes). An
+      # empty value leaves the eval REQUIRED, which deploy-stack.sh enforces on
+      # vision pushes and on prod/stack deploys.
+      SKIP_VISION_EVAL: ${{ needs.changes.outputs.python != 'true' && '1' || '' }}
       STACKS_APP_DB_PASSWORD: ${{ secrets.STACKS_APP_DB_PASSWORD }}
       # ⚖️ PREFERRED BY deploy-stack.sh WHEN SET, so a preview stops sharing
       # production's role credential. Staging and prod are separate Neon
