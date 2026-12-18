@@ -178,7 +178,12 @@ def train(
         labels = enc["input_ids"].clone()
         labels[:, :prompt_len] = -100  # train on the assistant answer only
         enc["labels"] = labels
-        return {k: v[0] for k, v in enc.items()}
+        # Strip the leading batch dim from the per-token TEXT tensors; keep the
+        # image tensors whole (pixel_values [patches, dim], image_grid_thw
+        # [images, 3]) and PASS THROUGH every other processor key — Qwen3-VL also
+        # returns mm_token_type_ids for M-RoPE, and dropping it raises in forward.
+        text_keys = {"input_ids", "attention_mask", "labels", "mm_token_type_ids"}
+        return {k: (v[0] if k in text_keys else v) for k, v in enc.items()}
 
     encoded = [encode(r) for r in records]
 
@@ -197,6 +202,12 @@ def train(
             "attention_mask": torch.stack(attn),
             "labels": torch.stack(labels),
         }
+        if "mm_token_type_ids" in batch[0]:
+            mm = []
+            for b in batch:
+                t = b["mm_token_type_ids"]
+                mm.append(torch.nn.functional.pad(t, (0, max_len - t.shape[0]), value=0))
+            out["mm_token_type_ids"] = torch.stack(mm)
         # Qwen-VL flattens image patches; concatenate across the batch + stack the grids.
         out["pixel_values"] = torch.cat([b["pixel_values"] for b in batch], dim=0)
         out["image_grid_thw"] = torch.cat([b["image_grid_thw"] for b in batch], dim=0)
@@ -228,7 +239,7 @@ def train(
 
 
 @app.local_entrypoint()
-def main(dataset_dir: str, rank: int = 16, epochs: int = 1) -> None:
+def main(dataset_dir: str, rank: int = 16, epochs: int = 1, skip_upload: bool = False) -> None:
     """Upload the local dataset to the dataset volume, then train on GPU.
 
     The serving extract prompt is read locally (so the adapter learns to answer
@@ -243,12 +254,15 @@ def main(dataset_dir: str, rank: int = 16, epochs: int = 1) -> None:
     spec.loader.exec_module(serving)
     prompt = serving._EXTRACT_PROMPT
 
-    local = Path(dataset_dir)
-    if not (local / "metadata.jsonl").exists():
-        raise SystemExit(f"no metadata.jsonl under {dataset_dir} — run prepare_dataset first")
-    print(f"uploading {dataset_dir} to the dataset volume ...")
-    with dataset_vol.batch_upload(force=True) as batch:
-        batch.put_directory(str(local), "/")
+    if skip_upload:
+        print("skipping upload — reusing the dataset already on the volume")
+    else:
+        local = Path(dataset_dir)
+        if not (local / "metadata.jsonl").exists():
+            raise SystemExit(f"no metadata.jsonl under {dataset_dir} — run prepare_dataset first")
+        print(f"uploading {dataset_dir} to the dataset volume ...")
+        with dataset_vol.batch_upload(force=True) as batch:
+            batch.put_directory(str(local), "/")
 
     out = train.remote(prompt=prompt, rank=rank, epochs=epochs)
     print(f"adapter saved to {out} on the stacks-vision-lora-adapters volume")
