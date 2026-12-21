@@ -1896,5 +1896,38 @@
     provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
     notes:
       "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "multi_odyssey_breasts",
+    path: "images/multi_25.jpg",
+    stratum: :multi_book,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_titles: ["The Odyssey", "Breasts and Eggs"],
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Multi-book pile/flat-lay. Per-spine-crop target: scored by titles=found/total (how many of the labelled books are read). Hand-labelled from legible covers only; dense/angled spines are a ground-truth ceiling."
+  },
+  %{
+    name: "multi_god_of_the_woods_stack",
+    path: "images/multi_10.jpg",
+    stratum: :multi_book,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_titles: ["The God of the Woods", "Wild Dark Shore", "Whistler"],
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Multi-book pile/flat-lay. Per-spine-crop target: scored by titles=found/total (how many of the labelled books are read). Hand-labelled from legible covers only; dense/angled spines are a ground-truth ceiling."
+  },
+  %{
+    name: "multi_history_books",
+    path: "images/multi_100.jpg",
+    stratum: :multi_book,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_titles: ["The Power Broker", "Guns, Germs, and Steel", "The Devil in the White City"],
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Multi-book pile/flat-lay. Per-spine-crop target: scored by titles=found/total (how many of the labelled books are read). Hand-labelled from legible covers only; dense/angled spines are a ground-truth ceiling."
   }
 ]

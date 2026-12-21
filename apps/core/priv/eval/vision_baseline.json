@@ -1,5 +1,5 @@
 {
-  "total": 142,
+  "total": 145,
   "model": "Qwen/Qwen3-VL-4B-Instruct",
   "strata": {
     "book_adjacent": {
@@ -49,9 +49,13 @@
     "text_clutter": {
       "total": 1,
       "passed": 1
+    },
+    "multi_book": {
+      "total": 3,
+      "passed": 1
     }
   },
   "modal_app": "https://erinversfeldcodes--thestacks-vision-measure-vision-api.us-east.modal.run",
-  "passed": 110,
+  "passed": 111,
   "recorded_at": "2026-12-21T16:35:59.073770Z"
 }

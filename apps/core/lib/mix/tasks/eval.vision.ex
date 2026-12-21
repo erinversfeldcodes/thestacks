@@ -254,12 +254,17 @@ defmodule Mix.Tasks.Eval.Vision do
             # ("Flyboys: A True Story of Courage"), while ground truth records
             # the work ("Flyboys"). Equality would red every correct answer.
             title_ok = identity_ok?(Map.get(item, :expect_title), titles)
+            multi = multi_recall(Map.get(item, :expect_titles), titles)
 
             Map.merge(item, %{
-              ok: scored_ok?(item, classified, isbns, title_ok),
+              ok: scored_ok?(item, classified, isbns, title_ok, multi),
+              recall: multi && multi.recall,
+              found: multi && multi.found,
+              n_titles: multi && multi.total,
               detail:
                 "is_book=#{classified} isbns=#{inspect(Enum.take(isbns, 3))}" <>
-                  identity_detail(Map.get(item, :expect_title), titles, title_ok),
+                  (multi_detail(multi) ||
+                     identity_detail(Map.get(item, :expect_title), titles, title_ok)),
               tier: Map.get(resp, "tier"),
               timings_ms: Map.get(resp, "timings_ms"),
               # ⚠️ Read from the dispatch LIST, because the flat `gpu_cold` key
@@ -289,6 +294,22 @@ defmodule Mix.Tasks.Eval.Vision do
   # Public for `mix eval.cascade`: identity matching is the comparability-
   # critical rule (normalised containment) — a second implementation would
   # agree on the easy cases and drift on the ones that matter.
+  # Multi-book recall: for an `:expect_titles` image (a pile / dense shelf), how
+  # many of the expected titles appear among the returned ones. nil for a normal
+  # single-book entry. This is the per-spine-crop metric — whole-image vs
+  # detect-and-crop is judged by whether `titles=found/total` rises. `ok` is the
+  # strict all-found case; the fraction in the detail is the real signal.
+  defp multi_recall(nil, _returned), do: nil
+  defp multi_recall([], _returned), do: nil
+
+  defp multi_recall(expected, returned) do
+    found = Enum.count(expected, &identity_ok?(&1, returned))
+    %{found: found, total: length(expected), recall: found / length(expected)}
+  end
+
+  defp multi_detail(nil), do: nil
+  defp multi_detail(%{found: f, total: t}), do: " titles=#{f}/#{t}"
+
   def identity_ok?(nil, _returned), do: true
   def identity_ok?("", _returned), do: true
 
@@ -329,10 +350,14 @@ defmodule Mix.Tasks.Eval.Vision do
   # hard gate. is_book/title are not gated: both "a book I can't read" and "I can't
   # make this out" are acceptable abstentions. Every other case is scored on the
   # book + ISBN + title match.
-  defp scored_ok?(%{abstain_ok: true} = item, _classified, isbns, _title_ok),
+  # Multi-book (pile/shelf): strict all-found; the fraction in the detail is the
+  # real per-spine-crop signal.
+  defp scored_ok?(_item, _classified, _isbns, _title_ok, %{recall: recall}), do: recall == 1.0
+
+  defp scored_ok?(%{abstain_ok: true} = item, _classified, isbns, _title_ok, _multi),
     do: isbns == [] or item.expect_isbn in isbns
 
-  defp scored_ok?(item, classified, isbns, title_ok) do
+  defp scored_ok?(item, classified, isbns, title_ok, _multi) do
     book_ok = classified == item.expect_book
     isbn_ok = is_nil(item.expect_isbn) or item.expect_isbn in isbns
     book_ok and isbn_ok and title_ok
