@@ -239,7 +239,13 @@ def train(
 
 
 @app.local_entrypoint()
-def main(dataset_dir: str, rank: int = 16, epochs: int = 1, skip_upload: bool = False) -> None:
+def main(
+    dataset_dir: str,
+    rank: int = 16,
+    epochs: int = 1,
+    learning_rate: float = 2e-4,
+    skip_upload: bool = False,
+) -> None:
     """Upload the local dataset to the dataset volume, then train on GPU.
 
     The serving extract prompt is read locally (so the adapter learns to answer
@@ -264,5 +270,5 @@ def main(dataset_dir: str, rank: int = 16, epochs: int = 1, skip_upload: bool = 
         with dataset_vol.batch_upload(force=True) as batch:
             batch.put_directory(str(local), "/")
 
-    out = train.remote(prompt=prompt, rank=rank, epochs=epochs)
+    out = train.remote(prompt=prompt, rank=rank, epochs=epochs, learning_rate=learning_rate)
     print(f"adapter saved to {out} on the stacks-vision-lora-adapters volume")
