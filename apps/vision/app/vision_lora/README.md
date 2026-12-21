@@ -8,7 +8,8 @@ this: **max_pixels is dead** (2 MP = baseline, confirmed by a 224px control —
 the model is not resolution-starved), **grounding is already built**
 (`Stacks.Books.CandidateScorer` re-ranks OL/GB candidates), and a **bigger model
 barely helps** (7B is only +2 overall and *also* 0/1 on multi-book). A LoRA
-trained on the hard cases is the remaining lever.
+trained on the hard cases was the remaining lever — and it was tried across
+three corpora, none of which beat the base. **See the DECISION below.**
 
 > 🔴 **RESULT — first attempt (synthetic-only corpus): 79/122, a 5-point
 > REGRESSION.** An all-positive corpus of OL covers + augmentation taught the
@@ -19,6 +20,44 @@ trained on the hard cases is the remaining lever.
 > "not a book" class), and **(2) real hard examples are required** — augmented
 > clean covers are not the real degraded / multi-book distribution. See
 > **Samples needed** before adding data.
+
+> 🔴 **RESULT — real-data corpus, two more iterations, still below base.** Real
+> in-domain labels stopped the negative-class forgetting, but the LoRA never beat
+> the base's **84/122**:
+> - **v1** (845 real OL/GB-corroborated social-screenshot positives + 235 real
+>   negatives): **82/122.** `negative` held 20/20, but the "extract from clutter"
+>   positives over-claimed book-lookalikes (`book_adjacent` 5→4), and
+>   `illegible` 1→0, `clear_cover` 22→21.
+> - **v2** (rebalanced: +374 Pixabay book-lookalike hard negatives, +250
+>   programmatically blur/dark-degraded "illegible" positives carrying known
+>   titles; 32% negative): **83/122.** The targeted fix worked (`book_adjacent`
+>   5→**6**, beats base; `negative` 20/20 held), but `illegible` stayed **0/10**
+>   — the synthetic degradation did NOT transfer (a train/serve distribution gap,
+>   not optimization) — and the LoRA mildly perturbed strong strata
+>   (`clear_cover` 22→20, `hostile_orientation` 12→11).
+
+> 🟢 **DECISION (2026-12-21): BANK THE BASE + grounding. Do NOT ship the LoRA.**
+> Grounded in Chip Huyen's published framework (*AI Engineering*, *Designing ML
+> Systems*): title extraction reconciled against a catalogue is a **facts** task
+> ("finetuning is for form, RAG is for facts") that belongs to retrieval — and
+> `Stacks.Books.CandidateScorer` against Open Library / Google Books already **is**
+> that layer. The base at 84 makes the adapter's 82/83 a *legible loss*; shipping
+> it would add serving + retraining cost for negative accuracy (dominated on her
+> Pareto/TCO framing), and her named risk — "new base models may outperform your
+> finetuned model" — is already realized, since the base IS the better model.
+> `illegible` (0–1/10 even for the base) is a true **capability ceiling** to route
+> around (defer to the reader's retry / manual-entry path), not a form gap to
+> train into.
+>
+> **Reopen only as a verified DATA experiment, never dial-chasing:** real
+> illegible/degraded photos (not programmatic degradation); each synthetic example
+> verified like a model output before it enters the set; a pre-registered gate
+> that it must **beat 84/122 on the full eval** or be abandoned. The harness
+> (`modal_app.py`, `prepare_dataset.py`) and the labeling→grounding corpus pipeline
+> are kept in place for exactly that. Lower-LR (Option A) and recipe tweaks (Option
+> B) were assessed as unable to move the ceiling — at best they return the adapter
+> to parity. The base serving path (`VISION_LORA_ADAPTER` unset) stays the default;
+> promotion was always eval-gated and the gate was not met.
 
 > ⚠️ This is a SEPARATE, from-scratch pipeline. `app/lora/` is the **writing
 > assistant's** text voice adapter (Llama-3.1-8B) — unrelated to vision.
