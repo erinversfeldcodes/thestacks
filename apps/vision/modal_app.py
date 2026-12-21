@@ -65,6 +65,15 @@ VISION_CROP_ENABLED = bool(os.environ.get("VISION_CROP_ENABLED"))
 VISION_CROP_MAX = int(os.environ.get("VISION_CROP_MAX", "8"))
 VISION_CROP_MIN_BOOKS = int(os.environ.get("VISION_CROP_MIN_BOOKS", "2"))
 
+# Robust barcode decoding for the hostile-barcode tier (EXPERIMENT, default off).
+# The CPU pre-pass in app/services/local_ocr.py decodes a clean barcode fine
+# (clean_barcode 18/19) but fails the angled / blurry / low-contrast ones
+# (hostile_barcode 2/20) — pyzbar alone, no image enhancement. When on, it adds
+# a stronger decoder (zxing-cpp) and enhanced-image retries AFTER the current
+# fast path, so a clean code still decodes exactly as before. Prod stays on the
+# measured pyzbar-only path until this clears the eval gate.
+VISION_BARCODE_ROBUST = bool(os.environ.get("VISION_BARCODE_ROBUST"))
+
 # ⛔ DECORATOR ARGUMENTS BIND AT DEPLOY TIME; FUNCTION BODIES DO NOT. Modal
 # re-imports this module inside the build and runtime containers, where the
 # VISION_* variables above re-resolve against a container environment that
@@ -105,6 +114,9 @@ _ENV_OVERRIDES = {
         ("VISION_CROP_ENABLED", os.environ.get("VISION_CROP_ENABLED")),
         ("VISION_CROP_MAX", os.environ.get("VISION_CROP_MAX")),
         ("VISION_CROP_MIN_BOOKS", os.environ.get("VISION_CROP_MIN_BOOKS")),
+        # Read at runtime by the CPU front door's barcode pre-pass — baked so it
+        # reaches that container, the same re-import gotcha as the knobs above.
+        ("VISION_BARCODE_ROBUST", os.environ.get("VISION_BARCODE_ROBUST")),
     )
     if v
 }
@@ -895,6 +907,15 @@ _fastapi_image = (
         "ebooklib==0.21",
     )
 )
+
+# zxing-cpp is a SECOND, more robust barcode decoder for the hostile-barcode
+# tier (angled / blurry / low-contrast codes pyzbar misses). Added ONLY when
+# VISION_BARCODE_ROBUST is set, so the default front-door image stays byte-
+# identical to the measured baseline; the decode logic in
+# app/services/local_ocr.py is gated on the same flag. Pure pip wheel — no apt
+# dep, unlike pyzbar's libzbar0.
+if VISION_BARCODE_ROBUST:
+    _fastapi_image = _fastapi_image.pip_install("zxing-cpp==2.2.0")
 
 # The front door runs in THIS image, and reads VISION_SINGLE_DISPATCH /
 # VISION_MODEL_NAME through its pydantic Settings — so the deploy-time overrides
