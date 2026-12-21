@@ -1666,5 +1666,225 @@
       source: :owned
     },
     notes: "Title hard to read as text: drawn, decorative or lost in design."
+  },
+  %{
+    name: "social_00_whistler",
+    path: "images/social_00.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "Whistler",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_01_in_other_words",
+    path: "images/social_01.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "In Other Words",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_02_a_cook_s_tour",
+    path: "images/social_02.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "A Cook's Tour",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_03_the_new_confessions_of_an_ec",
+    path: "images/social_03.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "The New Confessions of an Economic Hit Man",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_04_how_fascism_works",
+    path: "images/social_04.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "How Fascism Works",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_05_how_to_write_clearly",
+    path: "images/social_05.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "How to write clearly",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_06_the_cartiers",
+    path: "images/social_06.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "The Cartiers",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_07_heckedy_peg",
+    path: "images/social_07.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "Heckedy Peg",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_08_girlbomb",
+    path: "images/social_08.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "Girlbomb",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_09_ginseng_diggers",
+    path: "images/social_09.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "Ginseng Diggers",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_10_the_sound_and_the_fury",
+    path: "images/social_10.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "The Sound and the Fury",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_11_demon_copperhead",
+    path: "images/social_11.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "Demon Copperhead",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_12_the_cats_of_sea_cliff_castle",
+    path: "images/social_12.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "The cats of sea-cliff castle",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_13_phantom_days",
+    path: "images/social_13.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "Phantom Days",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_14_the_palace_of_facts",
+    path: "images/social_14.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "The Palace of Facts",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_15_stamped_from_the_beginning",
+    path: "images/social_15.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "Stamped from the Beginning",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_16_borealis",
+    path: "images/social_16.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "Borealis",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_17_no_one_loves_an_angry_woman",
+    path: "images/social_17.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "No One Loves an Angry Woman",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_18_the_wax_child",
+    path: "images/social_18.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "The Wax Child",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
+  },
+  %{
+    name: "social_19_erasing_history",
+    path: "images/social_19.jpg",
+    stratum: :social_screenshot,
+    expect_book: true,
+    expect_isbn: nil,
+    expect_title: "Erasing History",
+    provenance: %{photographer: "social_media", captured: "2026-12-17", source: :social_media},
+    notes:
+      "Representative real input: a social book-recommendation screenshot. Auto-labelled by title (spot-checked), edition-agnostic via expect_title."
   }
 ]
