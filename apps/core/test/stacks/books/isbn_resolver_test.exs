@@ -1024,5 +1024,17 @@ defmodule Stacks.Books.ISBNResolverTest do
 
       assert ISBNResolver.candidate_isbns("No Such Book Here", "Nobody", nil) == []
     end
+
+    test "candidate_books/4 carries each candidate's title (so recall is judged by book)" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [ol_search_doc(isbn: ["9780000000001"], title: "A Known Title")]}}
+      )
+
+      MockHttpClient.put_response("googleapis.com", {:ok, %{"items" => []}})
+
+      books = ISBNResolver.candidate_books("A Known Title", "An Author", nil)
+      assert {"9780000000001", "A Known Title"} in books
+    end
   end
 end

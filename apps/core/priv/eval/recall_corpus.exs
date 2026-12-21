@@ -89,9 +89,9 @@
     id: "ocr_typo_belovd",
     truth: %{title: "Beloved", author: "Toni Morrison"},
     signals: %{title: "Belovd", author: "Toni Morrison", raw_text: nil},
-    known_failure: true,
+    known_failure: false,
     note:
-      "single-char OCR/VLM typo — probes whether OL/GB title search is edit-distance tolerant; a fuzzy-variant target"
+      "single-char OCR/VLM typo — OL/GB title search tolerates it and returns a Beloved-titled candidate, so recall succeeds"
   },
   %{
     id: "title_plus_subtitle_run_on",
@@ -126,7 +126,7 @@
       author: nil,
       raw_text: "PACHINKO MIN JIN LEE NATIONAL BOOK AWARD FINALIST A NOVEL"
     },
-    known_failure: true,
-    note: "no title line picked out — exercises the bag-of-words query path from raw cover text"
+    known_failure: false,
+    note: "no title line — the bag-of-words keyword query recalls a Pachinko-titled candidate"
   }
 ]

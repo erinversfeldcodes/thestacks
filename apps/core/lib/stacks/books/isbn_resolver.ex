@@ -306,17 +306,19 @@ defmodule Stacks.Books.ISBNResolver do
       Library then Google Books, with NO scoring, pick, exclusion, or early-halt.
       This is the recall surface: `search_by_title/4` can only ever resolve to an
       ISBN in this set, so a miss here bounds everything downstream. Live (hits
-      OL/GB); `mix eval.recall` records it to measure recall offline. ISBNs are
-      canonicalised to ISBN-13 and deduped.
+      OL/GB); `mix eval.recall` records it to measure recall offline. Each pair is
+      `{ISBN-13, catalogue title}`, deduped by ISBN — the title is what lets the
+      eval decide recall by the BOOK (title match) rather than a shared ISBN, which
+      an author-anchored query can return for the author's OTHER books.
 
-      ⚠️ `ol_candidate_isbns/2` and `gb_candidate_isbns/2` mirror the URL and field
+      ⚠️ `ol_candidates/2` and `gb_candidates/2` mirror the URL and field
       set of `do_open_library_title_search/5` and `do_google_books_search/5` on
       purpose — a recall measurement must query exactly what production queries, so
       a change to those must change these.
   """
-  @spec candidate_isbns(String.t() | nil, String.t() | nil, String.t() | nil, keyword()) ::
-          [String.t()]
-  def candidate_isbns(title, author, raw_text, opts \\ []) do
+  @spec candidate_books(String.t() | nil, String.t() | nil, String.t() | nil, keyword()) ::
+          [{String.t(), String.t() | nil}]
+  def candidate_books(title, author, raw_text, opts \\ []) do
     # `:pause_ms` paces between variants for Open Library's ~3 req/s limit when
     # RECORDING (the probe fires every variant, unlike production's halt-on-first).
     # Defaults to 0 so unit tests and ad-hoc calls run at full speed; a full record
@@ -326,16 +328,51 @@ defmodule Stacks.Books.ISBNResolver do
     title
     |> query_variants(author, raw_text)
     |> Enum.flat_map(fn {t, a} ->
-      isbns = ol_candidate_isbns(t, a) ++ gb_candidate_isbns(t, a)
+      books = ol_candidates(t, a) ++ gb_candidates(t, a)
       if pause_ms > 0, do: Process.sleep(pause_ms)
-      isbns
+      books
     end)
-    |> Enum.map(&ISBN.canonical_isbn13/1)
-    |> Enum.reject(&(&1 in [nil, ""]))
-    |> Enum.uniq()
+    |> Enum.map(fn {isbn, book_title} -> {ISBN.canonical_isbn13(isbn), book_title} end)
+    |> Enum.reject(fn {isbn, _} -> isbn in [nil, ""] end)
+    |> Enum.uniq_by(&elem(&1, 0))
   end
 
-  defp ol_candidate_isbns(title, author) do
+  @doc "Just the candidate ISBNs (the recall surface); see `candidate_books/4` for titles."
+  @spec candidate_isbns(String.t() | nil, String.t() | nil, String.t() | nil, keyword()) ::
+          [String.t()]
+  def candidate_isbns(title, author, raw_text, opts \\ []) do
+    title |> candidate_books(author, raw_text, opts) |> Enum.map(&elem(&1, 0))
+  end
+
+  @candidate_fetch_attempts 4
+  @candidate_backoff_base_ms 400
+
+  # Recover from a transient rate-limit (HTTP 429) or a brief 5xx while recording:
+  # retry the request with exponential backoff, bounded so a persistently-failing
+  # query is abandoned (→ the empty-body default) rather than hanging the whole run.
+  # Recorder-only — `candidate_isbns/4` bursts every variant; production `search`
+  # keeps its single attempt plus the circuit breaker, since a per-upload search
+  # does not burst and should fail fast to its caller.
+  defp fetch_with_backoff(
+         url,
+         attempts_left \\ @candidate_fetch_attempts,
+         delay \\ @candidate_backoff_base_ms
+       ) do
+    case make_request(url) do
+      {:ok, _} = ok ->
+        ok
+
+      {:error, _} = err ->
+        if attempts_left > 1 do
+          Process.sleep(delay)
+          fetch_with_backoff(url, attempts_left - 1, delay * 2)
+        else
+          err
+        end
+    end
+  end
+
+  defp ol_candidates(title, author) do
     case :fuse.ask(@open_library_fuse, :sync) do
       :blown ->
         []
@@ -350,18 +387,9 @@ defmodule Stacks.Books.ISBNResolver do
         params = if author && author != "", do: base ++ [{"author", author}], else: base
         url = "#{@open_library_search_url}?#{URI.encode_query(params)}"
 
-        case make_request(url) do
+        case fetch_with_backoff(url) do
           {:ok, %{"docs" => docs}} when is_list(docs) ->
-            docs
-            |> Enum.map(&build_ol_metadata(&1, [], []))
-            |> Enum.flat_map(fn
-              {:ok, isbn, _meta} -> [isbn]
-              _ -> []
-            end)
-
-          {:error, _reason} ->
-            Stacks.CircuitBreakers.melt(@open_library_fuse)
-            []
+            Enum.flat_map(docs, &ol_doc_book/1)
 
           _ ->
             []
@@ -369,7 +397,14 @@ defmodule Stacks.Books.ISBNResolver do
     end
   end
 
-  defp gb_candidate_isbns(title, author) do
+  defp ol_doc_book(doc) do
+    case build_ol_metadata(doc, [], []) do
+      {:ok, isbn, meta} -> [{isbn, meta[:title]}]
+      _ -> []
+    end
+  end
+
+  defp gb_candidates(title, author) do
     case :fuse.ask(@google_books_fuse, :sync) do
       :blown ->
         []
@@ -384,22 +419,20 @@ defmodule Stacks.Books.ISBNResolver do
 
         url = google_books_url("q=#{query}&maxResults=5")
 
-        case make_request(url) do
+        case fetch_with_backoff(url) do
           {:ok, %{"items" => items}} when is_list(items) ->
-            items
-            |> Enum.map(&parse_google_books_search_item(&1, [], []))
-            |> Enum.flat_map(fn
-              {:ok, isbn, _meta} -> [isbn]
-              _ -> []
-            end)
-
-          {:error, _reason} ->
-            Stacks.CircuitBreakers.melt(@google_books_fuse)
-            []
+            Enum.flat_map(items, &gb_item_book/1)
 
           _ ->
             []
         end
+    end
+  end
+
+  defp gb_item_book(item) do
+    case parse_google_books_search_item(item, [], []) do
+      {:ok, isbn, meta} -> [{isbn, meta[:title]}]
+      _ -> []
     end
   end
 

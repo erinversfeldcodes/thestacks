@@ -1,261 +1,142 @@
 [
   %{
     id: "baseline_the_idiot",
-    truth_isbns: [
-      "9781448181582",
-      "9781529948189",
-      "9782823602159",
-      "9781783784516",
-      "9781540570437",
-      "9780393253795",
-      "9781592571116",
-      "9781731705549"
+    recalled: true,
+    matched_titles: [
+      "The Idiot",
+      "La idiota / The Idiot",
+      "The idiot brain",
+      "The complete idiot's guide to wicca and witchcraft",
+      "The Idiot (Annotated with Critical Essay and Biography)"
     ],
-    recalled_isbns: [
-      "9781448181582",
-      "9781529948189",
-      "9782823602159",
-      "9781783784516",
-      "9781540570437",
-      "9780393253795",
-      "9781592571116",
-      "9781731705549"
-    ]
+    candidate_count: 25,
+    truth_title: "The Idiot"
   },
   %{
     id: "baseline_beloved",
-    truth_isbns: [
-      "9780517017449",
-      "9780593082164",
-      "9780452156401",
-      "9780679434368",
-      "9780452155626",
-      "9780023918100",
-      "9780373104703",
-      "9780192835604",
-      "9780745192055"
+    recalled: true,
+    matched_titles: [
+      "Beloved",
+      "Novels (Beloved / Bluest Eye / Song of Solomon)",
+      "Novels (Beloved / Paradise / Song of Solomon)",
+      "The Collected Novels of Toni Morrison (Beloved / Bluest Eye / Jazz / Song of Solomon / Sula / Tar Baby)",
+      "Novels (Beloved / Jazz / Song of Solomon)"
     ],
-    recalled_isbns: [
-      "9780517017449",
-      "9780593082164",
-      "9780452156401",
-      "9780679434368",
-      "9780452155626",
-      "9780023918100",
-      "9780373104703",
-      "9780192835604",
-      "9780745192055"
-    ]
+    candidate_count: 17,
+    truth_title: "Beloved"
   },
   %{
     id: "baseline_dune",
-    truth_isbns: [
-      "9781402523601",
-      "9781427202369",
-      "9780425061749",
-      "9782266153744",
-      "9785170066254",
-      "9785550995686"
+    recalled: true,
+    matched_titles: [
+      "Dune",
+      "Dune Messiah",
+      "Children of Dune",
+      "God Emperor of Dune",
+      "Heretics of Dune"
     ],
-    recalled_isbns: [
-      "9781402523601",
-      "9781427202369",
-      "9780425061749",
-      "9782266153744",
-      "9785170066254",
-      "9785550995686"
-    ]
+    candidate_count: 19,
+    truth_title: "Dune"
   },
   %{
     id: "baseline_pachinko",
-    truth_isbns: [
-      "9788970129822",
-      "9788383822723",
-      "9780060516239",
-      "9781914198168",
-      "9788382524062"
+    recalled: true,
+    matched_titles: [
+      "Pachinko",
+      "Pachinko (National Book Award Finalist)",
+      "Dreaming pachinko",
+      "Pachinko Parlour"
     ],
-    recalled_isbns: [
-      "9788970129822",
-      "9788383822723",
-      "9780060516239",
-      "9781914198168",
-      "9788382524062"
-    ]
+    candidate_count: 13,
+    truth_title: "Pachinko"
   },
   %{
     id: "baseline_name_of_the_rose",
-    truth_isbns: [
-      "9780472086214",
-      "9780517448427",
-      "9780785143543",
-      "9781496712141",
-      "9781407234724",
-      "9780752887760",
-      "9780545501309",
-      "9780727888419",
-      "9780785735663"
+    recalled: true,
+    matched_titles: [
+      "The Name of the Rose",
+      "Name of the Rose",
+      "El nombre de la rosa / The Name of the Rose",
+      "The Name of the Rose: A Graphic Novel",
+      "The key to \"The name of the rose\""
     ],
-    recalled_isbns: [
-      "9780472086214",
-      "9780517448427",
-      "9780785143543",
-      "9781496712141",
-      "9781407234724",
-      "9780752887760",
-      "9780545501309",
-      "9780727888419",
-      "9780785735663"
-    ]
+    candidate_count: 23,
+    truth_title: "The Name of the Rose"
   },
   %{
     id: "nearmiss_idiot_as_eitheror",
-    truth_isbns: [
-      "9781448181582",
-      "9781529948189",
-      "9782823602159",
-      "9781783784516",
-      "9781540570437",
-      "9780393253795",
-      "9781592571116",
-      "9781731705549"
-    ],
-    recalled_isbns: ["9781787333864", "9780140445770", "9780691020419"]
+    recalled: false,
+    matched_titles: [],
+    candidate_count: 9,
+    truth_title: "The Idiot"
   },
   %{
     id: "dropped_leading_the",
-    truth_isbns: [
-      "9780472086214",
-      "9780517448427",
-      "9780785143543",
-      "9781496712141",
-      "9781407234724",
-      "9780752887760",
-      "9780545501309",
-      "9780727888419",
-      "9780785735663"
+    recalled: true,
+    matched_titles: [
+      "The Name of the Rose",
+      "Name of the Rose",
+      "Postscript to the Name of the Rose",
+      "Der Name der Rose",
+      "The key to \"The name of the rose\""
     ],
-    recalled_isbns: [
-      "9780472086214",
-      "9780517448427",
-      "9780785143543",
-      "9781496712141",
-      "9781407234724",
-      "9780752887760",
-      "9780545501309",
-      "9780764202476",
-      "9780727888419"
-    ]
+    candidate_count: 20,
+    truth_title: "The Name of the Rose"
   },
   %{
     id: "ocr_typo_belovd",
-    truth_isbns: [
-      "9780517017449",
-      "9780593082164",
-      "9780452156401",
-      "9780679434368",
-      "9780452155626",
-      "9780023918100",
-      "9780373104703",
-      "9780192835604",
-      "9780745192055"
-    ],
-    recalled_isbns: ["9781460985113", "9781694500205", "9780321145741"]
+    recalled: true,
+    matched_titles: ["Song of Solomon Beloved Jazz"],
+    candidate_count: 8,
+    truth_title: "Beloved"
   },
   %{
     id: "title_plus_subtitle_run_on",
-    truth_isbns: [
-      "9781473598140",
-      "9780062316103",
-      "9780062834317",
-      "9780062693600",
-      "9780063069015",
-      "9780241354971",
-      "9798586415165",
-      "9780441261925",
-      "9781537266060"
+    recalled: true,
+    matched_titles: [
+      "Sapiens",
+      "Sapiens: A Graphic History",
+      "Sapiens A Graphic History, Volume 1",
+      "Yuval Noah Harari a Brief History of Humankind Sapiens & Homo Deus Books Set",
+      "Yuval Noah Harari Collection Set (Sapiens, Homo Deus, 21 Lessons for 21st Century and Nexus a Brief History of Information Networks from the Stone Age to AI)"
     ],
-    recalled_isbns: [
-      "9798896602590",
-      "9781473598140",
-      "9780062316103",
-      "9780062834317",
-      "9780062693600",
-      "9780063069015",
-      "9780241354971",
-      "9798586415165",
-      "9780441261925",
-      "9781537266060",
-      "9798573065472",
-      "9787508647357",
-      "9781792757570",
-      "9781983957116",
-      "9781504044721"
-    ]
+    candidate_count: 28,
+    truth_title: "Sapiens"
   },
   %{
     id: "misspelled_author_surname",
-    truth_isbns: [
-      "9781402523601",
-      "9781427202369",
-      "9780425061749",
-      "9782266153744",
-      "9785170066254",
-      "9785550995686"
+    recalled: true,
+    matched_titles: [
+      "Dune: The Gateway Collection",
+      "Dune",
+      "Worlds Beyond Dune Bx",
+      "Dune Messiah",
+      "Children of Dune"
     ],
-    recalled_isbns: [
-      "9782890927445",
-      "9782332596277",
-      "9782890927452",
-      "9780919653771",
-      "9782287991769",
-      "9781402523601",
-      "9781427202369",
-      "9780425061749",
-      "9785550995686",
-      "9785170066254"
-    ]
+    candidate_count: 20,
+    truth_title: "Dune"
   },
   %{
     id: "cutoff_title_fragment",
-    truth_isbns: [
-      "9798519937580",
-      "9789388760195",
-      "9781467778077",
-      "9781443437738",
-      "9780451513366",
-      "9780822002659",
-      "9780263099621",
-      "9780241638507",
-      "9781644738757",
-      "9780062041272",
-      "9780698113572"
+    recalled: true,
+    matched_titles: [
+      "The Brothers Karamazov",
+      "The Brothers Karamazov by Fyodor Dostoyevsky",
+      "The Brothers Karamazov By Fyodor Dostoyevsky",
+      "The Brothers Karamazov by Fyodor Dostoevsky"
     ],
-    recalled_isbns: [
-      "9798519937580",
-      "9789388760195",
-      "9781467778077",
-      "9781443437738",
-      "9781101160022",
-      "9780451523761",
-      "9781540570437",
-      "9781530833207",
-      "9780263099621",
-      "9780241638507",
-      "9781644738757",
-      "9780062041272",
-      "9780698113572"
-    ]
+    candidate_count: 41,
+    truth_title: "The Brothers Karamazov"
   },
   %{
     id: "bag_of_words_no_title",
-    truth_isbns: [
-      "9788970129822",
-      "9788383822723",
-      "9780060516239",
-      "9781914198168",
-      "9788382524062"
+    recalled: true,
+    matched_titles: [
+      "Pachinko",
+      "Pachinko (National Book Award Finalist)",
+      "Pachinko - Editura Nemira"
     ],
-    recalled_isbns: []
+    candidate_count: 4,
+    truth_title: "Pachinko"
   }
 ]

@@ -8,18 +8,19 @@ defmodule Mix.Tasks.Eval.Recall do
       here caps everything downstream. `eval.resolver` tests the pick; this tests
       the generation it picks from — the seam that had no offline eval.
 
-          mix eval.recall --record   # LIVE: hit OL/GB, snapshot each case's candidate set
-          mix eval.recall            # OFFLINE: replay the snapshot, score recall, gate
+          mix eval.recall --record   # LIVE: hit OL/GB, record a recall verdict per case
+          mix eval.recall            # OFFLINE: replay the verdicts, gate on regressions
 
       `--record` runs the real OL/GB lookups (no GPU/Modal — just HTTP) for every
-      `priv/eval/recall_corpus.exs` case: it resolves each case's `:truth` book to
-      its ISBN set and captures the ISBNs generated from the actual `:signals`
-      read, writing both to `priv/eval/recall_fixtures.exs`. The default offline
-      run replays that snapshot, scores recall per case (a truth ISBN appears in
-      the recalled set), prints a win-rate, and exits 1 on a regression against the
-      corpus's pinned `:known_failure` flags — the same gate shape as
-      `mix eval.resolver`. Re-record when the OL/GB catalogue or the query variants
-      change.
+      `priv/eval/recall_corpus.exs` case: it generates candidates from the actual
+      `:signals` read and records whether any candidate's TITLE matches the case's
+      known `:truth` title. Recall is judged by the BOOK (title match), NOT by an
+      ISBN-set intersection — an author-anchored query returns the author's OTHER
+      books, so a shared ISBN is not recall (the lesson that forced this design).
+      The default offline run replays those verdicts, prints a win-rate, and exits 1
+      on a regression against the corpus's pinned `:known_failure` flags — the same
+      gate shape as `mix eval.resolver`. Re-record when the OL/GB catalogue or the
+      query variants change.
   """
 
   use Mix.Task
@@ -27,6 +28,10 @@ defmodule Mix.Tasks.Eval.Recall do
   alias Stacks.Books.ISBNResolver
 
   @switches [record: :boolean, corpus: :string, fixtures: :string]
+
+  # Dropped from a title before comparison, so recall is judged on the significant
+  # words (mirrors the resolver's own title tokeniser).
+  @title_stopwords ~w(the a an of and or to in on for with)
 
   @impl Mix.Task
   def run(argv) do
@@ -39,7 +44,7 @@ defmodule Mix.Tasks.Eval.Recall do
     if cli[:record], do: record(cli), else: evaluate(cli)
   end
 
-  # ── record: live OL/GB, snapshot the candidate sets ──
+  # ── record: live OL/GB, decide recall by title match ──
   defp record(cli) do
     Mix.Task.run("app.start")
     # Force the REAL HTTP client even under MIX_ENV=test (where the mock roster is
@@ -54,33 +59,42 @@ defmodule Mix.Tasks.Eval.Recall do
 
     fixtures =
       Enum.map(corpus, fn entry ->
-        truth = entry.truth
-        truth_isbns = ISBNResolver.candidate_isbns(truth.title, truth.author, nil, pause_ms: 500)
         s = entry.signals
+        truth_title = entry.truth.title
 
-        recalled =
-          ISBNResolver.candidate_isbns(s[:title], s[:author], s[:raw_text], pause_ms: 500)
+        candidates =
+          ISBNResolver.candidate_books(s[:title], s[:author], s[:raw_text], pause_ms: 500)
+
+        matched =
+          candidates
+          |> Enum.filter(fn {_isbn, title} -> title_match?(title, truth_title) end)
+          |> Enum.map(&elem(&1, 1))
+          |> Enum.uniq()
 
         Mix.shell().info(
-          "#{String.pad_trailing(entry.id, 34)} truth=#{length(truth_isbns)} recalled=#{length(recalled)}" <>
-            if(truth_isbns == [], do: "  ⚠ TRUTH DID NOT RESOLVE", else: "")
+          "#{String.pad_trailing(entry.id, 34)} candidates=#{length(candidates)} " <>
+            "recalled=#{matched != []}"
         )
 
-        %{id: entry.id, truth_isbns: truth_isbns, recalled_isbns: recalled}
+        %{
+          id: entry.id,
+          recalled: matched != [],
+          truth_title: truth_title,
+          matched_titles: Enum.take(matched, 5),
+          candidate_count: length(candidates)
+        }
       end)
 
     path = fixtures_path(cli)
-    File.write!(path, inspect(fixtures, limit: :infinity, pretty: true) <> "\n")
+    # Write mix-format-clean so the lint gate never flags the generated file.
+    formatted = fixtures |> inspect(limit: :infinity, pretty: true) |> Code.format_string!()
+    File.write!(path, IO.iodata_to_binary(formatted) <> "\n")
 
     Mix.shell().info("\nwrote #{length(fixtures)} fixtures to #{path}")
-
-    Mix.shell().info(
-      "Review truth_isbns (a 0 means the clean truth query failed — fix that case), " <>
-        "then run `mix eval.recall` to score and pin real known_failures."
-    )
+    Mix.shell().info("Then run `mix eval.recall` to score and pin real known_failures.")
   end
 
-  # ── evaluate: offline replay, score, gate ──
+  # ── evaluate: offline replay, gate ──
   defp evaluate(cli) do
     _ = Application.load(:core)
     corpus = load_corpus(cli)
@@ -91,20 +105,39 @@ defmodule Mix.Tasks.Eval.Recall do
 
     results =
       Enum.map(corpus, fn entry ->
-        outcome = classify(Map.get(by_id, entry.id), Map.get(entry, :known_failure, false))
-        print_entry(entry, Map.get(by_id, entry.id), outcome)
+        fx = Map.get(by_id, entry.id)
+        outcome = classify(fx, Map.get(entry, :known_failure, false))
+        print_entry(entry, fx, outcome)
         outcome
       end)
 
     summarise(results)
   end
 
+  # Recall is judged by the BOOK: a candidate counts only if its title carries
+  # every significant token of the truth title (so "Either/Or" never matches truth
+  # "The Idiot", while an omnibus or a subtitled edition still does).
+  defp title_match?(nil, _truth), do: false
+
+  defp title_match?(candidate_title, truth_title) do
+    truth = title_tokens(truth_title)
+    cand = title_tokens(candidate_title)
+    truth != [] and Enum.all?(truth, &(&1 in cand))
+  end
+
+  defp title_tokens(nil), do: []
+
+  defp title_tokens(text) do
+    text
+    |> String.downcase()
+    |> String.replace(~r/[^[:alnum:]]+/u, " ")
+    |> String.split()
+    |> Enum.reject(&(&1 in @title_stopwords or String.length(&1) < 2))
+  end
+
   defp classify(nil, _known_failure), do: :missing_fixture
-  defp classify(%{truth_isbns: []}, _known_failure), do: :no_truth
 
-  defp classify(%{truth_isbns: truth, recalled_isbns: recalled}, known_failure) do
-    recalled? = not MapSet.disjoint?(MapSet.new(truth), MapSet.new(recalled))
-
+  defp classify(%{recalled: recalled?}, known_failure) do
     case {recalled?, known_failure} do
       {true, false} -> :pass
       {true, true} -> :xpass
@@ -116,8 +149,11 @@ defmodule Mix.Tasks.Eval.Recall do
   defp print_entry(entry, fixture, outcome) do
     detail =
       case fixture do
-        %{truth_isbns: t, recalled_isbns: r} -> "truth=#{length(t)} recalled=#{length(r)}"
-        _ -> "no fixture"
+        %{candidate_count: n, matched_titles: titles} ->
+          "candidates=#{n}" <> if(titles == [], do: "", else: " matched=#{inspect(titles)}")
+
+        _ ->
+          "no fixture"
       end
 
     Mix.shell().info("#{label(outcome)} #{String.pad_trailing(entry.id, 34)} #{detail}")
@@ -127,7 +163,6 @@ defmodule Mix.Tasks.Eval.Recall do
   defp label(:fail), do: "FAIL "
   defp label(:xfail), do: "XFAIL"
   defp label(:xpass), do: "XPASS"
-  defp label(:no_truth), do: "NOTRU"
   defp label(:missing_fixture), do: "NOFIX"
 
   defp summarise(results) do
@@ -140,7 +175,7 @@ defmodule Mix.Tasks.Eval.Recall do
 
     Mix.shell().info(
       "Summary: #{get.(:pass)} pass, #{get.(:fail)} fail, #{get.(:xfail)} known-fail, " <>
-        "#{get.(:xpass)} xpass, #{get.(:no_truth)} no-truth, #{get.(:missing_fixture)} no-fixture" <>
+        "#{get.(:xpass)} xpass, #{get.(:missing_fixture)} no-fixture" <>
         if(scored > 0,
           do: " — recall #{wins}/#{scored} (#{round(wins * 100 / scored)}%)",
           else: ""
@@ -150,12 +185,6 @@ defmodule Mix.Tasks.Eval.Recall do
     if get.(:xpass) > 0 do
       Mix.shell().info(
         "NOTE: #{get.(:xpass)} known_failure case(s) now recall — clear the flag to pin the win."
-      )
-    end
-
-    if get.(:no_truth) > 0 do
-      Mix.shell().error(
-        "WARN: #{get.(:no_truth)} case(s) have no truth ISBNs — the clean truth query failed; fix the corpus or re-record."
       )
     end
 
