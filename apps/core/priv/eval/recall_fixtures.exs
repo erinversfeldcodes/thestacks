@@ -9,7 +9,7 @@
       "The complete idiot's guide to wicca and witchcraft",
       "The Idiot (Annotated with Critical Essay and Biography)"
     ],
-    candidate_count: 25,
+    candidate_count: 32,
     truth_title: "The Idiot"
   },
   %{
@@ -22,7 +22,7 @@
       "The Collected Novels of Toni Morrison (Beloved / Bluest Eye / Jazz / Song of Solomon / Sula / Tar Baby)",
       "Novels (Beloved / Jazz / Song of Solomon)"
     ],
-    candidate_count: 17,
+    candidate_count: 28,
     truth_title: "Beloved"
   },
   %{
@@ -35,7 +35,7 @@
       "God Emperor of Dune",
       "Heretics of Dune"
     ],
-    candidate_count: 19,
+    candidate_count: 23,
     truth_title: "Dune"
   },
   %{
@@ -47,7 +47,7 @@
       "Dreaming pachinko",
       "Pachinko Parlour"
     ],
-    candidate_count: 13,
+    candidate_count: 30,
     truth_title: "Pachinko"
   },
   %{
@@ -60,14 +60,14 @@
       "The Name of the Rose: A Graphic Novel",
       "The key to \"The name of the rose\""
     ],
-    candidate_count: 23,
+    candidate_count: 36,
     truth_title: "The Name of the Rose"
   },
   %{
     id: "nearmiss_idiot_as_eitheror",
-    recalled: false,
-    matched_titles: [],
-    candidate_count: 9,
+    recalled: true,
+    matched_titles: ["The Idiot"],
+    candidate_count: 20,
     truth_title: "The Idiot"
   },
   %{
@@ -80,14 +80,18 @@
       "Der Name der Rose",
       "The key to \"The name of the rose\""
     ],
-    candidate_count: 20,
+    candidate_count: 34,
     truth_title: "The Name of the Rose"
   },
   %{
     id: "ocr_typo_belovd",
     recalled: true,
-    matched_titles: ["Song of Solomon Beloved Jazz"],
-    candidate_count: 8,
+    matched_titles: [
+      "Song of Solomon Beloved Jazz",
+      "Beloved",
+      "The Collected Novels of Toni Morrison/the Bluest Eye/Sula/Song of Solomon/Tar Baby/Beloved/Jazz"
+    ],
+    candidate_count: 21,
     truth_title: "Beloved"
   },
   %{
@@ -100,7 +104,7 @@
       "Yuval Noah Harari a Brief History of Humankind Sapiens & Homo Deus Books Set",
       "Yuval Noah Harari Collection Set (Sapiens, Homo Deus, 21 Lessons for 21st Century and Nexus a Brief History of Information Networks from the Stone Age to AI)"
     ],
-    candidate_count: 28,
+    candidate_count: 40,
     truth_title: "Sapiens"
   },
   %{
@@ -113,7 +117,7 @@
       "Dune Messiah",
       "Children of Dune"
     ],
-    candidate_count: 20,
+    candidate_count: 35,
     truth_title: "Dune"
   },
   %{
@@ -125,15 +129,15 @@
       "The Brothers Karamazov By Fyodor Dostoyevsky",
       "The Brothers Karamazov by Fyodor Dostoevsky"
     ],
-    candidate_count: 41,
+    candidate_count: 52,
     truth_title: "The Brothers Karamazov"
   },
   %{
     id: "bag_of_words_no_title",
     recalled: true,
     matched_titles: [
-      "Pachinko",
       "Pachinko (National Book Award Finalist)",
+      "Pachinko",
       "Pachinko - Editura Nemira"
     ],
     candidate_count: 4,

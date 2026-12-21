@@ -1037,4 +1037,16 @@ defmodule Stacks.Books.ISBNResolverTest do
       assert {"9780000000001", "A Known Title"} in books
     end
   end
+
+  describe "query_variants/3 (author-anchored broad search)" do
+    test "emits an author-only variant (nil title) when an author is present" do
+      variants = ISBNResolver.query_variants("Either/Or", "Elif Batuman", nil)
+      assert {nil, "Elif Batuman"} in variants
+    end
+
+    test "emits no nil-title variant when the author is blank" do
+      variants = ISBNResolver.query_variants("Some Title", nil, nil)
+      refute Enum.any?(variants, fn {t, _a} -> is_nil(t) end)
+    end
+  end
 end

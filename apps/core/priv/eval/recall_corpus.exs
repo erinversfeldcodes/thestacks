@@ -19,14 +19,15 @@
 #                      starts passing is reported so the win can be locked in.
 #   * :note          — why the case exists / what it probes.
 #
-# Baselines must recall; the stress cases probe specific generation gaps that a
-# future recall improvement (author-anchored broad query, fuzzy title variants)
-# would close — each measurable here before and after.
+# Baselines must recall; the stress cases probe specific generation gaps. The
+# author-anchored broad query in `query_variants/3` (nil title → the author's
+# whole catalogue) closes the near-miss class; the eval now guards it, so a
+# regression that drops it turns the near-miss case red.
 #
 # ⚠ Recording caveat: Google Books can still rate-limit (429) during a `--record`
 # run, so recall here is a conservative, OL-dominant lower bound. Re-record when GB
 # cooperates to confirm the GB-dependent cases (e.g. `ocr_typo_belovd`'s fuzzy match).
-# The known_failure flags below were set from a real `--record` run (recall 9/12).
+# Set from a real `--record` run: recall is now 12/12, so nothing is pinned.
 
 [
   # ── Baselines: clean reads of unambiguous books — recall MUST succeed ──
@@ -71,12 +72,12 @@
     id: "nearmiss_idiot_as_eitheror",
     truth: %{title: "The Idiot", author: "Elif Batuman"},
     signals: %{title: "Either/Or", author: "Elif Batuman", raw_text: nil},
-    known_failure: true,
+    known_failure: false,
     note:
       "the research's canonical near-miss: the VLM returns the author's OTHER book. " <>
-        "Every query variant is title-scoped on 'Either/Or', so The Idiot is unlikely " <>
-        "to be recalled despite the correct author — the gap an author-anchored broad " <>
-        "query (Change #2) targets"
+        "The author-anchored broad query (nil title → the author's whole catalogue) now " <>
+        "recalls The Idiot despite every title-scoped variant missing — recall's job. " <>
+        "Picking it over the title-matching wrong book is the scorer's separate concern"
   },
   %{
     id: "dropped_leading_the",

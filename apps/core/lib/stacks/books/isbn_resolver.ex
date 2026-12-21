@@ -273,10 +273,21 @@ defmodule Stacks.Books.ISBNResolver do
       {raw_keywords, nil}
     ]
 
+    # Author-anchored broad search: with a confident author, search the author's
+    # whole catalogue with NO title scope. The only way to recall the right book
+    # when the title line was misread as the author's OTHER title (the "Either/Or"
+    # read of "The Idiot"). Broadest of all, so it is tried LAST — production's
+    # halt-on-first-hit only reaches it when every title-scoped variant missed.
+    author_anchored =
+      [author, surname]
+      |> Enum.reject(&blank?/1)
+      |> Enum.map(&{nil, &1})
+
     ([{title, author}] ++
-       enriched_prefix ++ base_candidates ++ subtitle_candidates ++ last_resort)
+       enriched_prefix ++
+       base_candidates ++ subtitle_candidates ++ last_resort ++ author_anchored)
     |> Enum.uniq()
-    |> Enum.reject(fn {t, _} -> is_nil(t) or String.trim(t) == "" end)
+    |> Enum.reject(fn {t, a} -> blank?(t) and blank?(a) end)
   end
 
   defp do_search_by_title(title, author, raw_text, excluded_isbns, excluded_descriptors) do
@@ -372,20 +383,35 @@ defmodule Stacks.Books.ISBNResolver do
     end
   end
 
+  # Shared query builders: production search and the recall mirror MUST issue the
+  # identical URL for a given variant, so both go through these. Either side may
+  # be nil/empty — a nil title searches the author's whole catalogue (the
+  # author-anchored broad query), a nil author searches the title alone;
+  # `query_variants/3` guarantees at least one side is present.
+  defp ol_search_params(title, author) do
+    [{"title", title}, {"author", author}]
+    |> Enum.reject(fn {_k, v} -> blank?(v) end)
+    |> Kernel.++([
+      {"fields", "key,title,subtitle,isbn,author_name,subject,first_publish_year"},
+      {"limit", "5"}
+    ])
+  end
+
+  defp gb_search_query(title, author) do
+    [{"intitle", title}, {"inauthor", author}]
+    |> Enum.reject(fn {_f, v} -> blank?(v) end)
+    |> Enum.map_join("+", fn {field, value} -> "#{field}:#{URI.encode(value)}" end)
+  end
+
+  defp blank?(value), do: is_nil(value) or (is_binary(value) and String.trim(value) == "")
+
   defp ol_candidates(title, author) do
     case :fuse.ask(@open_library_fuse, :sync) do
       :blown ->
         []
 
       :ok ->
-        base = [
-          {"title", title},
-          {"fields", "key,title,subtitle,isbn,author_name,subject,first_publish_year"},
-          {"limit", "5"}
-        ]
-
-        params = if author && author != "", do: base ++ [{"author", author}], else: base
-        url = "#{@open_library_search_url}?#{URI.encode_query(params)}"
+        url = "#{@open_library_search_url}?#{URI.encode_query(ol_search_params(title, author))}"
 
         case fetch_with_backoff(url) do
           {:ok, %{"docs" => docs}} when is_list(docs) ->
@@ -410,14 +436,7 @@ defmodule Stacks.Books.ISBNResolver do
         []
 
       :ok ->
-        query =
-          if author && author != "" do
-            "intitle:#{URI.encode(title)}+inauthor:#{URI.encode(author)}"
-          else
-            "intitle:#{URI.encode(title)}"
-          end
-
-        url = google_books_url("q=#{query}&maxResults=5")
+        url = google_books_url("q=#{gb_search_query(title, author)}&maxResults=5")
 
         case fetch_with_backoff(url) do
           {:ok, %{"items" => items}} when is_list(items) ->
@@ -584,14 +603,7 @@ defmodule Stacks.Books.ISBNResolver do
   end
 
   defp do_open_library_title_search(title, author, signals, excluded_isbns, excluded_descriptors) do
-    base = [
-      {"title", title},
-      {"fields", "key,title,subtitle,isbn,author_name,subject,first_publish_year"},
-      {"limit", "5"}
-    ]
-
-    params = if author && author != "", do: base ++ [{"author", author}], else: base
-    url = "#{@open_library_search_url}?#{URI.encode_query(params)}"
+    url = "#{@open_library_search_url}?#{URI.encode_query(ol_search_params(title, author))}"
 
     case make_request(url) do
       {:ok, %{"docs" => docs}} when is_list(docs) ->
@@ -645,14 +657,7 @@ defmodule Stacks.Books.ISBNResolver do
   end
 
   defp do_google_books_search(title, author, signals, excluded_isbns, excluded_descriptors) do
-    query =
-      if author && author != "" do
-        "intitle:#{URI.encode(title)}+inauthor:#{URI.encode(author)}"
-      else
-        "intitle:#{URI.encode(title)}"
-      end
-
-    url = google_books_url("q=#{query}&maxResults=5")
+    url = google_books_url("q=#{gb_search_query(title, author)}&maxResults=5")
 
     case make_request(url) do
       {:ok, %{"items" => items}} when is_list(items) ->
