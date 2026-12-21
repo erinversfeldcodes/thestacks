@@ -624,7 +624,14 @@ if ! vision_skipped && [[ -n "${MODAL_TOKEN_ID:-}" ]] && [[ -n "${MODAL_TOKEN_SE
     echo ""
     echo "==> Deploying vision service to Modal (app: ${MODAL_APP})..."
     _modal_deploy_once() {
+        # The two eval-gated title-extraction levers, enabled for every deployed
+        # stack: +1 multi_book via per-spine detect-and-crop, +1 hostile_barcode
+        # via the robust (zxing-cpp + enhancement) decoder, zero regressions on
+        # the 145-image corpus. Both default OFF in modal_app.py so experiments
+        # and the test roster stay on the plain baseline; a deployed stack opts
+        # in here. VISION_CROP_MAX=4 is the cap the gate measured.
         MODAL_APP_NAME="${MODAL_APP}" \
+        VISION_CROP_ENABLED=1 VISION_CROP_MAX=4 VISION_BARCODE_ROBUST=1 \
         MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}" \
             "$MODAL_PYTHON" -m modal deploy "${REPO_ROOT}/apps/vision/modal_app.py" 2>&1
     }
