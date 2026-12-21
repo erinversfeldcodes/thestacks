@@ -993,4 +993,36 @@ defmodule Stacks.Books.ISBNResolverTest do
       assert isbn_with == isbn_without
     end
   end
+
+  describe "candidate_isbns/4 (recall probe)" do
+    test "unions ISBNs from OL and GB across every query variant, deduped" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [ol_search_doc(isbn: ["9780000000001"])]}}
+      )
+
+      MockHttpClient.put_response(
+        "googleapis.com",
+        {:ok,
+         %{
+           "items" => [
+             google_item(identifiers: [%{"type" => "ISBN_13", "identifier" => "9780000000002"}])
+           ]
+         }}
+      )
+
+      isbns = ISBNResolver.candidate_isbns("A Distinctive Title", "Some Author", nil)
+
+      assert "9780000000001" in isbns
+      assert "9780000000002" in isbns
+      assert isbns == Enum.uniq(isbns)
+    end
+
+    test "returns [] when neither catalogue yields a candidate" do
+      MockHttpClient.put_response("openlibrary.org/search.json", {:ok, %{"docs" => []}})
+      MockHttpClient.put_response("googleapis.com", {:ok, %{"items" => []}})
+
+      assert ISBNResolver.candidate_isbns("No Such Book Here", "Nobody", nil) == []
+    end
+  end
 end

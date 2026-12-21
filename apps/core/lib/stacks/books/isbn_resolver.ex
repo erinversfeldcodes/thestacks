@@ -218,12 +218,20 @@ defmodule Stacks.Books.ISBNResolver do
     Application.get_env(:core, :title_search_cache_enabled, true)
   end
 
-  defp do_search_by_title(title, author, raw_text, excluded_isbns, excluded_descriptors) do
+  @doc """
+      The ordered, deduped `{title, author}` query variants tried for a read —
+      progressively broader to handle cut-off titles, subtitles, and bag-of-words
+      reads. Pure and side-effect-free; exposed so `mix eval.recall` can measure
+      candidate generation against the EXACT production query set rather than a
+      divergent reimplementation. `do_search_by_title/5` tries these in order and
+      halts on the first accepted hit.
+  """
+  @spec query_variants(String.t() | nil, String.t() | nil, String.t() | nil) ::
+          [{String.t() | nil, String.t() | nil}]
+  def query_variants(title, author, raw_text) do
     trimmed_title = trim_last_word(title)
     surname = author_surname(author)
     raw_keywords = normalize_raw_text(raw_text)
-
-    signals = %{title: title, author: author, raw_text: raw_text}
 
     enriched_prefix =
       cond do
@@ -265,13 +273,17 @@ defmodule Stacks.Books.ISBNResolver do
       {raw_keywords, nil}
     ]
 
-    candidates =
-      ([{title, author}] ++
-         enriched_prefix ++ base_candidates ++ subtitle_candidates ++ last_resort)
-      |> Enum.uniq()
-      |> Enum.reject(fn {t, _} -> is_nil(t) or String.trim(t) == "" end)
+    ([{title, author}] ++
+       enriched_prefix ++ base_candidates ++ subtitle_candidates ++ last_resort)
+    |> Enum.uniq()
+    |> Enum.reject(fn {t, _} -> is_nil(t) or String.trim(t) == "" end)
+  end
 
-    candidates
+  defp do_search_by_title(title, author, raw_text, excluded_isbns, excluded_descriptors) do
+    signals = %{title: title, author: author, raw_text: raw_text}
+
+    title
+    |> query_variants(author, raw_text)
     |> Enum.reduce_while(:not_found, fn candidate, determination ->
       case try_candidate(candidate, signals, excluded_isbns, excluded_descriptors) do
         {:ok, _isbn, _metadata} = hit -> {:halt, hit}
@@ -287,6 +299,109 @@ defmodule Stacks.Books.ISBNResolver do
   defp search_result(:not_found), do: {:error, :not_found}
 
   defp search_result(:unavailable), do: {:error, :unavailable}
+
+  @doc """
+      Every candidate ISBN that title-search GENERATES for a read — the union of
+      ISBNs returned across ALL `query_variants/3`, each queried against Open
+      Library then Google Books, with NO scoring, pick, exclusion, or early-halt.
+      This is the recall surface: `search_by_title/4` can only ever resolve to an
+      ISBN in this set, so a miss here bounds everything downstream. Live (hits
+      OL/GB); `mix eval.recall` records it to measure recall offline. ISBNs are
+      canonicalised to ISBN-13 and deduped.
+
+      ⚠️ `ol_candidate_isbns/2` and `gb_candidate_isbns/2` mirror the URL and field
+      set of `do_open_library_title_search/5` and `do_google_books_search/5` on
+      purpose — a recall measurement must query exactly what production queries, so
+      a change to those must change these.
+  """
+  @spec candidate_isbns(String.t() | nil, String.t() | nil, String.t() | nil, keyword()) ::
+          [String.t()]
+  def candidate_isbns(title, author, raw_text, opts \\ []) do
+    # `:pause_ms` paces between variants for Open Library's ~3 req/s limit when
+    # RECORDING (the probe fires every variant, unlike production's halt-on-first).
+    # Defaults to 0 so unit tests and ad-hoc calls run at full speed; a full record
+    # run against OL/GB passes a few hundred ms to avoid 429s blowing the fuse.
+    pause_ms = Keyword.get(opts, :pause_ms, 0)
+
+    title
+    |> query_variants(author, raw_text)
+    |> Enum.flat_map(fn {t, a} ->
+      isbns = ol_candidate_isbns(t, a) ++ gb_candidate_isbns(t, a)
+      if pause_ms > 0, do: Process.sleep(pause_ms)
+      isbns
+    end)
+    |> Enum.map(&ISBN.canonical_isbn13/1)
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.uniq()
+  end
+
+  defp ol_candidate_isbns(title, author) do
+    case :fuse.ask(@open_library_fuse, :sync) do
+      :blown ->
+        []
+
+      :ok ->
+        base = [
+          {"title", title},
+          {"fields", "key,title,subtitle,isbn,author_name,subject,first_publish_year"},
+          {"limit", "5"}
+        ]
+
+        params = if author && author != "", do: base ++ [{"author", author}], else: base
+        url = "#{@open_library_search_url}?#{URI.encode_query(params)}"
+
+        case make_request(url) do
+          {:ok, %{"docs" => docs}} when is_list(docs) ->
+            docs
+            |> Enum.map(&build_ol_metadata(&1, [], []))
+            |> Enum.flat_map(fn
+              {:ok, isbn, _meta} -> [isbn]
+              _ -> []
+            end)
+
+          {:error, _reason} ->
+            Stacks.CircuitBreakers.melt(@open_library_fuse)
+            []
+
+          _ ->
+            []
+        end
+    end
+  end
+
+  defp gb_candidate_isbns(title, author) do
+    case :fuse.ask(@google_books_fuse, :sync) do
+      :blown ->
+        []
+
+      :ok ->
+        query =
+          if author && author != "" do
+            "intitle:#{URI.encode(title)}+inauthor:#{URI.encode(author)}"
+          else
+            "intitle:#{URI.encode(title)}"
+          end
+
+        url = google_books_url("q=#{query}&maxResults=5")
+
+        case make_request(url) do
+          {:ok, %{"items" => items}} when is_list(items) ->
+            items
+            |> Enum.map(&parse_google_books_search_item(&1, [], []))
+            |> Enum.flat_map(fn
+              {:ok, isbn, _meta} -> [isbn]
+              _ -> []
+            end)
+
+          {:error, _reason} ->
+            Stacks.CircuitBreakers.melt(@google_books_fuse)
+            []
+
+          _ ->
+            []
+        end
+    end
+  end
 
   defp try_candidate({t, a}, signals, excluded_isbns, excluded_descriptors) do
     case open_library_title_search(t, a, signals, excluded_isbns, excluded_descriptors) do
