@@ -10,6 +10,7 @@ serialised); scale by container count, not in-process concurrency.
 number and must never be below it (350).
 """
 
+import base64
 import json
 import os
 import re
@@ -53,6 +54,17 @@ VISION_MAX_PIXELS = int(_max_px) if _max_px else None
 # mounted ONLY when this is set (below). peft rides in via VISION_EXTRA_PIPS=peft.
 VISION_LORA_ADAPTER = os.environ.get("VISION_LORA_ADAPTER")
 
+# Per-spine detect-and-crop (EXPERIMENT, default off). When on, a MULTI-book
+# extract is augmented: detect each book's region, crop it, re-extract per crop,
+# and union the titles — the lever for piles/stacks/collages where a single
+# whole-image pass under-reads. Prod stays on the measured whole-image baseline
+# until this clears the eval gate. It only fires when the whole-image extract
+# already found >= VISION_CROP_MIN_BOOKS, so a single-book photo costs nothing
+# extra; VISION_CROP_MAX caps the crops (and the GPU seconds) per image.
+VISION_CROP_ENABLED = bool(os.environ.get("VISION_CROP_ENABLED"))
+VISION_CROP_MAX = int(os.environ.get("VISION_CROP_MAX", "8"))
+VISION_CROP_MIN_BOOKS = int(os.environ.get("VISION_CROP_MIN_BOOKS", "2"))
+
 # ⛔ DECORATOR ARGUMENTS BIND AT DEPLOY TIME; FUNCTION BODIES DO NOT. Modal
 # re-imports this module inside the build and runtime containers, where the
 # VISION_* variables above re-resolve against a container environment that
@@ -85,6 +97,14 @@ _ENV_OVERRIDES = {
         # re-import gotcha as the knobs above); the volume it lives on is mounted
         # only when this is set.
         ("VISION_LORA_ADAPTER", os.environ.get("VISION_LORA_ADAPTER")),
+        # The crop knobs are read at RUNTIME in the GPU container's `analyze`,
+        # so they ride the same bake-or-fall-back-to-default path as the knobs
+        # above — unbaked, VISION_CROP_ENABLED re-resolves to unset (off) in the
+        # container and the experiment deploy would run the byte-identical
+        # baseline while reporting itself a variant.
+        ("VISION_CROP_ENABLED", os.environ.get("VISION_CROP_ENABLED")),
+        ("VISION_CROP_MAX", os.environ.get("VISION_CROP_MAX")),
+        ("VISION_CROP_MIN_BOOKS", os.environ.get("VISION_CROP_MIN_BOOKS")),
     )
     if v
 }
@@ -281,6 +301,91 @@ _EXTRACT_PROMPT = (
     "}]}\n"
     'If no books can be identified: {"books": []}'
 )
+
+
+_DETECT_PROMPT = (
+    "This image shows MULTIPLE books (a stack, pile, shelf, or collage of covers "
+    "or spines). Locate EACH distinct book. For every book, give a bounding box as "
+    "FRACTIONS of the image size (0.0 to 1.0): x and y are the top-left corner, "
+    "w and h are the width and height.\n"
+    "Respond with ONLY valid JSON, no explanation, no markdown, no code fences:\n"
+    '{"regions": [{"x": 0.10, "y": 0.05, "w": 0.40, "h": 0.60}]}'
+)
+
+
+def _norm_title(title: object) -> str:
+    """Normalise a title for dedup: lowercase, drop punctuation, collapse space."""
+    if not isinstance(title, str):
+        return ""
+    collapsed = re.sub(r"[^a-z0-9 ]", " ", title.lower())
+    return re.sub(r"\s+", " ", collapsed).strip()
+
+
+def _union_books(books: list[Any]) -> list[dict[str, Any]]:
+    """Union book dicts from the whole image + every crop, deduped by normalised
+    title. First occurrence wins, so the whole-image reads (passed first) are
+    preferred over a crop's re-read of the same book; crops contribute only the
+    titles the whole pass missed. Untitled entries are kept as-is (nothing to
+    dedup on) — harmless for recall, which matches on real titles."""
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for book in books:
+        if not isinstance(book, dict):
+            continue
+        key = _norm_title(book.get("title"))
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        out.append(book)
+    return out
+
+
+def _parse_regions(parsed: dict[str, Any]) -> list[dict[str, float]]:
+    """Validate the detect model's fractional boxes. Anything outside [0,1], or
+    with a non-positive w/h, is dropped rather than trusted — a bad box would
+    crop to nothing or to the whole frame."""
+    raw = parsed.get("regions")
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, float]] = []
+    for region in raw:
+        if not isinstance(region, dict):
+            continue
+        try:
+            x, y = float(region["x"]), float(region["y"])
+            w, h = float(region["w"]), float(region["h"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if 0.0 <= x <= 1.0 and 0.0 <= y <= 1.0 and 0.0 < w <= 1.0 and 0.0 < h <= 1.0:
+            out.append({"x": x, "y": y, "w": w, "h": h})
+    return out
+
+
+def _crop_b64(image_b64: str, region: dict[str, float], pad: float = 0.04) -> str | None:
+    """Crop one fractional region (padded, clamped) out of a base64 JPEG and
+    return it as base64 JPEG. None when the image won't decode or the crop is
+    degenerate (< 16px a side) — the caller skips those."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    try:
+        img = Image.open(BytesIO(base64.b64decode(image_b64))).convert("RGB")
+    except Exception:
+        return None
+    width, height = img.size
+    x0 = max(0.0, region["x"] - pad)
+    y0 = max(0.0, region["y"] - pad)
+    x1 = min(1.0, region["x"] + region["w"] + pad)
+    y1 = min(1.0, region["y"] + region["h"] + pad)
+    left, top, right, bottom = int(x0 * width), int(y0 * height), int(x1 * width), int(y1 * height)
+    if right - left < 16 or bottom - top < 16:
+        return None
+    crop = img.crop((left, top, right, bottom))
+    buf = BytesIO()
+    crop.save(buf, format="JPEG", quality=90)
+    return base64.b64encode(buf.getvalue()).decode()
 
 
 def _classification_is_book(classify_parsed: dict[str, Any]) -> bool:
@@ -582,11 +687,54 @@ class VisionModel:
         extract_parsed: dict[str, Any] | None = None
         if _classification_is_book(classify_parsed):
             extract_parsed = self._infer(image_b64, _build_extract_prompt(excluded_books))
+            if VISION_CROP_ENABLED:
+                extract_parsed = self._crop_augment(image_b64, extract_parsed, excluded_books)
         # ⬛ THE CONTAINER NAMES ITS OWN MODEL. The front door used to report its
         # configured model_name instead, and the two defaults diverged — the
         # response said 7B while this container ran the 4B, and a recorded
         # eval baseline inherited the lie. The loader's name is the truth.
         return {"classify": classify_parsed, "extract": extract_parsed, "model": MODEL_NAME}
+
+    def _crop_augment(
+        self,
+        image_b64: str,
+        extract_parsed: dict[str, Any] | None,
+        excluded_books: list[str] | None,
+    ) -> dict[str, Any] | None:
+        """Per-spine detect-and-crop (VISION_CROP_ENABLED). Only a multi-book
+        whole-image result is augmented: detect each book's region, crop it,
+        re-extract on the crop, and union the titles the crops recover with the
+        whole pass's. Runs on THIS warm container, like the classify+extract
+        collapse, so it adds crops' GPU seconds but no extra cold start. A
+        single-book (or empty) result is returned untouched — the cost gate."""
+        if not isinstance(extract_parsed, dict):
+            return extract_parsed
+        books = extract_parsed.get("books")
+        if not isinstance(books, list) or len(books) < VISION_CROP_MIN_BOOKS:
+            return extract_parsed
+        detect = self._infer(image_b64, _DETECT_PROMPT)
+        regions = _parse_regions(detect)[:VISION_CROP_MAX]
+        if not regions:
+            return extract_parsed
+        collected: list[Any] = list(books)
+        for region in regions:
+            crop_b64 = _crop_b64(image_b64, region)
+            if crop_b64 is None:
+                continue
+            crop_parsed = self._infer(crop_b64, _build_extract_prompt(excluded_books))
+            crop_books = crop_parsed.get("books") if isinstance(crop_parsed, dict) else None
+            if isinstance(crop_books, list):
+                collected.extend(crop_books)
+        unioned = _union_books(collected)
+        extract_parsed["books"] = unioned
+        # Telemetry under a reserved key (ignored by the front door's book
+        # parser) so a run can show the crop path fired and what it recovered.
+        extract_parsed["_crop"] = {
+            "regions": len(regions),
+            "before": len(books),
+            "after": len(unioned),
+        }
+        return extract_parsed
 
     def _infer(self, image_b64: str, prompt: str, max_new_tokens: int = 512) -> dict[str, Any]:
         import torch
