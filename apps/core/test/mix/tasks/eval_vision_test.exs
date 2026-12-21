@@ -725,9 +725,15 @@ defmodule Mix.Tasks.Eval.VisionTest do
         assert is_binary(who) and who != ""
         assert is_binary(when_) and when_ != ""
 
-        assert source in [:owned, :synthetic],
-               "#{item.name} claims source #{inspect(source)} — the corpus rule is owned " <>
-                 "or synthetic photographs only, never a reader's image"
+        # ⚖️ :social_media is an OWNER-APPROVED exception to the owned/synthetic
+        # rule — a restricted-beta corpus of public-profile book screenshots,
+        # included under fair use with a post-merge consent/removal plan. The
+        # DOCUMENTED corpus-rule prose is deliberately left unchanged pending
+        # that decision; these entries carry source: :social_media so they stay
+        # findable and removable.
+        assert source in [:owned, :synthetic, :social_media],
+               "#{item.name} claims source #{inspect(source)} — allowed sources are " <>
+                 "owned, synthetic, or the restricted-beta :social_media exception"
       end
     end
 
@@ -867,6 +873,24 @@ defmodule Mix.Tasks.Eval.VisionTest do
       assert Vision.model_identity(6).model == "what-the-service-said",
              "the config value won over the service's own answer — which is how a " <>
                "redesign inherits the previous model's baseline"
+    end
+
+    # ⬛ THE CONCURRENCY FIX. `score_image` runs in a `Task.async_stream` worker
+    # at concurrency > 1, so the `Process.put` above lands in the worker,
+    # invisible to the main process that builds the identity — every concurrent
+    # run keyed its baseline on "unknown". The model each result carries crosses
+    # that boundary, and the identity reads it ahead of the process dictionary.
+    test "a model named on the results beats the process dictionary and config" do
+      Application.put_env(:core, :vision_model, "from-config")
+      Process.put({Vision, :model_used}, "from-process-dict")
+
+      on_exit(fn ->
+        Application.delete_env(:core, :vision_model)
+        Process.delete({Vision, :model_used})
+      end)
+
+      results = [%{model_used: nil}, %{model_used: "from-results"}]
+      assert Vision.model_identity(6, results).model == "from-results"
     end
 
     # ⬛ AND `"unknown"` IS STILL REACHABLE, deliberately: `model_identity/0` is

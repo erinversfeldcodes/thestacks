@@ -266,6 +266,12 @@ defmodule Mix.Tasks.Eval.Vision do
                   (multi_detail(multi) ||
                      identity_detail(Map.get(item, :expect_title), titles, title_ok)),
               tier: Map.get(resp, "tier"),
+              # ⛔ Carried on the RESULT, not only the process dictionary. `score_image`
+              # runs in a `Task.async_stream` worker at concurrency > 1, so the
+              # `record_model_used` Process.put there is invisible to the main
+              # process that builds the identity — which keyed every concurrent
+              # run's baseline on "unknown". The result crosses the boundary.
+              model_used: Map.get(resp, "model_used"),
               timings_ms: Map.get(resp, "timings_ms"),
               # ⚠️ Read from the dispatch LIST, because the flat `gpu_cold` key
               # this once read no longer exists — the contract became
@@ -634,7 +640,7 @@ defmodule Mix.Tasks.Eval.Vision do
     # broken gate rather than a scored regression — it greps for REGRESSION.
     # ⬛ Strata merged in here rather than inside `model_identity/1`, which is
     # called from places that have a corpus size but no scored results.
-    identity = total |> model_identity() |> Map.put(:strata, stratum_counts(results))
+    identity = total |> model_identity(results) |> Map.put(:strata, stratum_counts(results))
 
     # ⛔ WRITTEN BEFORE THE *UNSCORED* CHECK, NOT MERELY BEFORE THE VERDICT.
     # The write used to sit below this `Mix.raise`, so "written before the
@@ -1009,6 +1015,13 @@ defmodule Mix.Tasks.Eval.Vision do
   defp record_model_used(nil), do: :ok
   defp record_model_used(model), do: Process.put(@model_used_key, model)
 
+  # The model each scored result carries, which — unlike the process dictionary
+  # `record_model_used` writes — survives the `Task.async_stream` worker boundary
+  # a concurrent run scores in. First non-nil wins (one model answers a run).
+  defp model_from_results(results) do
+    Enum.find_value(results, fn r -> Map.get(r, :model_used) end)
+  end
+
   @doc false
   # ⛔ WHAT ACTUALLY ANSWERED, taken from the service's own `model_used` rather
   # than from config.
@@ -1023,10 +1036,11 @@ defmodule Mix.Tasks.Eval.Vision do
   # `model_identity/0` is also called when no image has been scored yet — by
   # `--record` on an empty selection, and by the suite. A run that reached the
   # service overwrites it with the truth.
-  def model_identity(total) do
+  def model_identity(total, results \\ []) do
     %{
       model:
-        Process.get(@model_used_key) ||
+        model_from_results(results) ||
+          Process.get(@model_used_key) ||
           Application.get_env(:core, :vision_model) ||
           "unknown",
       modal_app: Application.get_env(:core, :vision_service_url, "unknown"),
