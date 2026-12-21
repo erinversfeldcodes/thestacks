@@ -889,8 +889,17 @@ defmodule Mix.Tasks.Eval.VisionTest do
         Process.delete({Vision, :model_used})
       end)
 
-      results = [%{model_used: nil}, %{model_used: "from-results"}]
-      assert Vision.model_identity(6, results).model == "from-results"
+      # Several tiers answer a run — the VLM plus the CPU barcode/OCR pre-passes,
+      # each naming itself. The identity is the DOMINANT model (the VLM), not
+      # whichever tier happened to answer the first image ("local_ocr" here).
+      results = [
+        %{model_used: nil},
+        %{model_used: "local_ocr"},
+        %{model_used: "the-vlm"},
+        %{model_used: "the-vlm"}
+      ]
+
+      assert Vision.model_identity(6, results).model == "the-vlm"
     end
 
     # ⬛ AND `"unknown"` IS STILL REACHABLE, deliberately: `model_identity/0` is

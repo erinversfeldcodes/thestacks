@@ -1017,9 +1017,20 @@ defmodule Mix.Tasks.Eval.Vision do
 
   # The model each scored result carries, which — unlike the process dictionary
   # `record_model_used` writes — survives the `Task.async_stream` worker boundary
-  # a concurrent run scores in. First non-nil wins (one model answers a run).
+  # a concurrent run scores in. A run drives SEVERAL tiers (the VLM plus the CPU
+  # barcode/OCR pre-passes), each naming ITSELF, so the first result is whichever
+  # tier answered the first image ("local_ocr" for a barcode). The run's identity
+  # is the ARCHITECTURE being gated — the VLM, which answers the overwhelming
+  # majority of images — so the MOST FREQUENT model_used is the robust pick, with
+  # no coupling to tier names.
   defp model_from_results(results) do
-    Enum.find_value(results, fn r -> Map.get(r, :model_used) end)
+    results
+    |> Enum.map(&Map.get(&1, :model_used))
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] -> nil
+      models -> models |> Enum.frequencies() |> Enum.max_by(&elem(&1, 1)) |> elem(0)
+    end
   end
 
   @doc false
