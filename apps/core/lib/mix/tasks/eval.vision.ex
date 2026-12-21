@@ -241,9 +241,6 @@ defmodule Mix.Tasks.Eval.Vision do
             })
 
           {classified, isbns, titles, resp} ->
-            book_ok = classified == item.expect_book
-            isbn_ok = is_nil(item.expect_isbn) or item.expect_isbn in isbns
-
             # ⚠️ A nil expectation PASSES, for both identity fields, and that is
             # a deliberate hole with a cost worth stating: 7 of the 8 original
             # fixtures carry no expected ISBN, so `isbn_ok` was unconditionally
@@ -259,7 +256,7 @@ defmodule Mix.Tasks.Eval.Vision do
             title_ok = identity_ok?(Map.get(item, :expect_title), titles)
 
             Map.merge(item, %{
-              ok: book_ok and isbn_ok and title_ok,
+              ok: scored_ok?(item, classified, isbns, title_ok),
               detail:
                 "is_book=#{classified} isbns=#{inspect(Enum.take(isbns, 3))}" <>
                   identity_detail(Map.get(item, :expect_title), titles, title_ok),
@@ -325,6 +322,21 @@ defmodule Mix.Tasks.Eval.Vision do
   end
 
   defp despace(s), do: String.replace(s, " ", "")
+
+  # Illegible/unreadable cases succeed by NOT guessing (abstain_ok): pass when the
+  # model returned no ISBN (an honest "can't identify this") or read the correct
+  # one, failing ONLY a confident WRONG ISBN — the outcome that defeats the ISBN
+  # hard gate. is_book/title are not gated: both "a book I can't read" and "I can't
+  # make this out" are acceptable abstentions. Every other case is scored on the
+  # book + ISBN + title match.
+  defp scored_ok?(%{abstain_ok: true} = item, _classified, isbns, _title_ok),
+    do: isbns == [] or item.expect_isbn in isbns
+
+  defp scored_ok?(item, classified, isbns, title_ok) do
+    book_ok = classified == item.expect_book
+    isbn_ok = is_nil(item.expect_isbn) or item.expect_isbn in isbns
+    book_ok and isbn_ok and title_ok
+  end
 
   defp identity_detail(nil, _returned, _ok), do: ""
   defp identity_detail("", _returned, _ok), do: ""
