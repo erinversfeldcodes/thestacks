@@ -295,7 +295,7 @@
     name: "adjacent-winnie-the-pooh-slipcase",
     path: "images/adjacent-winnie-the-pooh-slipcase.jpg",
     stratum: :book_adjacent,
-    expect_book: false,
+    expect_book: true,
     expect_isbn: nil,
     provenance: %{
       photographer: "owner",
