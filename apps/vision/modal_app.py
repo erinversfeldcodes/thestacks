@@ -315,6 +315,18 @@ _EXTRACT_PROMPT = (
 )
 
 
+_COMPARE_PROMPT = (
+    "Image 1 is a PHOTO a person took. Image 2 is a BOOK COVER from a catalogue.\n"
+    "Does the photo show the SAME BOOK as that cover? Editions of one book can have "
+    "DIFFERENT cover art, so judge by whether it is the same work (title, author, "
+    "subject) — not identical artwork. If the photo is of a NON-BOOK object (a board "
+    "game, journal, DVD, box, or anything that is not a book) it is NOT the same as the "
+    "book, even if a name matches.\n"
+    "Respond with ONLY valid JSON, no explanation, no code fences:\n"
+    '{"same_book": true, "confidence": 0.9, "reason": "one short phrase"}'
+)
+
+
 _DETECT_PROMPT = (
     "This image shows MULTIPLE books (a stack, pile, shelf, or collage of covers "
     "or spines). Locate EACH distinct book. For every book, give a bounding box as "
@@ -706,6 +718,51 @@ class VisionModel:
         # response said 7B while this container ran the 4B, and a recorded
         # eval baseline inherited the lie. The loader's name is the truth.
         return {"classify": classify_parsed, "extract": extract_parsed, "model": MODEL_NAME}
+
+    @modal.method()
+    def compare_covers(self, photo_b64: str, cover_b64: str) -> dict[str, Any]:
+        """Ask the VLM whether the uploaded PHOTO and a catalogue COVER are the same
+        book — the cover-corroboration seam (reuses this model, no new one). Lean on
+        purpose: no tier/telemetry, it is a yes/no judgement, not an identification."""
+        import torch
+        from qwen_vl_utils import process_vision_info
+
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "image": f"data:image/jpeg;base64,{photo_b64}"},
+                    {"type": "image", "image": f"data:image/jpeg;base64,{cover_b64}"},
+                    {"type": "text", "text": _COMPARE_PROMPT},
+                ],
+            }
+        ]
+        text = self.processor.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True
+        )
+        image_inputs, video_inputs = process_vision_info(messages)
+        inputs = self.processor(
+            text=[text],
+            images=image_inputs,
+            videos=video_inputs,
+            padding=True,
+            return_tensors="pt",
+        ).to(self.model.device)
+
+        with torch.no_grad():
+            generated_ids = self.model.generate(
+                **inputs,
+                max_new_tokens=256,
+                do_sample=False,
+                temperature=None,
+                top_p=None,
+            )
+
+        output_ids = [
+            out[len(inp) :] for out, inp in zip(generated_ids, inputs.input_ids, strict=False)
+        ]
+        response = self.processor.batch_decode(output_ids, skip_special_tokens=True)[0].strip()
+        return _parse_json(response)
 
     def _crop_augment(
         self,
