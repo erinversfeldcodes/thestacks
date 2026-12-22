@@ -485,3 +485,27 @@ message ExtractDocumentResponse {
   // count on a non-empty document is a parse failure the caller must catch.
   int32 char_count = 2 [json_name = "char_count"];
 }
+
+// POST /compare — cover corroboration: does the uploaded PHOTO show the SAME BOOK
+// as a resolved candidate's catalogue COVER? Reuses the existing VLM (no new
+// model). Core fetches the candidate cover bytes (it already makes the OL/GB
+// calls) and sends both images base64, so the sidecar opens no new outbound
+// fetch (no SSRF surface). The judgement is title/author-based, so it is robust
+// to edition art and to a back-cover photo; a non-book object (board game, box,
+// journal) that text-resolved to a same-named book answers `same_book: false`.
+message CompareCoversRequest {
+  // Base64-encoded uploaded photo (the reader's image).
+  string photo = 1 [json_name = "photo"];
+  // Base64-encoded candidate book cover, fetched by core from the catalogue.
+  string cover = 2 [json_name = "cover"];
+}
+
+// Response from POST /compare.
+message CompareCoversResponse {
+  // Whether the photo and the cover show the same book (work), not identical art.
+  bool same_book = 1 [json_name = "same_book"];
+  // Judgement confidence 0.0–1.0.
+  double confidence = 2 [json_name = "confidence"];
+  // Short rationale for logs/operator eyes. NEVER parsed.
+  string reason = 3 [json_name = "reason"];
+}

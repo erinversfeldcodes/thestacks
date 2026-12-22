@@ -18,6 +18,8 @@ from app.config import settings
 from app.proto.gen.vision import (
     AnalyzeRequest,
     AnalyzeResponse,
+    CompareCoversRequest,
+    CompareCoversResponse,
     EmbeddingVector,
     EmbedRequest,
     EmbedResponse,
@@ -632,6 +634,26 @@ async def analyze(request: Request, body: AnalyzeRequest) -> AnalyzeResponse:
             extract=extract_ms,
         ),
         sidecar_cold=cold,
+    )
+
+
+@app.post(
+    "/compare",
+    response_model=CompareCoversResponse,
+    status_code=200,
+    dependencies=[Depends(verify_hmac)],
+)
+async def compare(request: Request, body: CompareCoversRequest) -> CompareCoversResponse:
+    """Cover corroboration: does the uploaded photo show the same book as a
+    resolved candidate's catalogue cover? One VLM dispatch on the existing model;
+    core sends both images base64 (it fetched the cover), so the sidecar opens no
+    outbound fetch."""
+    client: VisionClient = request.app.state.vision_client
+    result = await client.compare_covers(body.photo, body.cover)
+    return CompareCoversResponse(
+        same_book=bool(result.get("same_book", False)),
+        confidence=float(result.get("confidence") or 0.0),
+        reason=str(result.get("reason") or ""),
     )
 
 

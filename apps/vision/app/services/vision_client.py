@@ -75,6 +75,23 @@ class VisionClient:
             return {"classify": {"classification": "ambiguous", "confidence": 0.0}, "extract": None}
         return result
 
+    async def compare_covers(self, photo: str, cover: str) -> dict[str, object]:
+        """Ask the VLM whether the uploaded photo and a candidate cover show the
+        same book — the cover-corroboration seam (reuses the existing model)."""
+        try:
+            model = self._modal_cls()
+            result = await asyncio.wait_for(
+                model.compare_covers.remote.aio(photo, cover),
+                timeout=float(settings.request_timeout_seconds),
+            )
+        except TimeoutError as exc:
+            raise HTTPException(status_code=504, detail="Vision model request timed out") from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502, detail=f"Vision model request failed: {exc}"
+            ) from exc
+        return result if isinstance(result, dict) else {"same_book": False, "confidence": 0.0}
+
     async def classify(self, image: str) -> dict[str, object]:
         try:
             model = self._modal_cls()
