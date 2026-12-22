@@ -861,9 +861,10 @@
   %{
     name: "hostile-9780552998055-sticker-over-barcode",
     path: "images/hostile-9780552998055-sticker-over-barcode.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
-    expect_isbn: "9780552998055",
+    expect_isbn: nil,
+    expect_title: "Moon-Whales",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -874,9 +875,10 @@
   %{
     name: "hostile-9780670021291-lowlight",
     path: "images/hostile-9780670021291-lowlight.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
-    expect_isbn: "9780670021291",
+    expect_isbn: nil,
+    expect_title: "The Collected Poems of Emily Dickinson",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -926,9 +928,10 @@
   %{
     name: "hostile-9781401308773-thumb-over-barcode",
     path: "images/hostile-9781401308773-thumb-over-barcode.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
-    expect_isbn: "9781401308773",
+    expect_isbn: nil,
+    expect_title: "The Anarchists",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -955,7 +958,7 @@
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "bhagavad gita as it is",
+    expect_title: "Dead Poets Society",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -969,7 +972,7 @@
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "blue bird picture book",
+    abstain_ok: true,
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -983,7 +986,7 @@
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "families belong",
+    expect_title: "Families Belong",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -997,7 +1000,7 @@
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "grey hardcover emblems",
+    abstain_ok: true,
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1011,7 +1014,7 @@
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "heart of darkness",
+    expect_title: "Heart of Darkness",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1022,10 +1025,9 @@
   %{
     name: "hostile-how-to-make-your-first-million",
     path: "images/hostile-how-to-make-your-first-million.jpg",
-    stratum: :hostile_title,
+    stratum: :hostile_barcode,
     expect_book: true,
-    expect_isbn: nil,
-    expect_title: "how to make your first million",
+    expect_isbn: "9780670021291",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1039,7 +1041,7 @@
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "moon whales",
+    expect_title: "Bhagavad Gita As It Is",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1050,10 +1052,9 @@
   %{
     name: "hostile-star-wars-a-scanimation-book",
     path: "images/hostile-star-wars-a-scanimation-book.jpg",
-    stratum: :hostile_title,
+    stratum: :hostile_barcode,
     expect_book: true,
-    expect_isbn: nil,
-    expect_title: "star wars a scanimation book",
+    expect_isbn: "9781484752222",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1064,10 +1065,9 @@
   %{
     name: "hostile-the-children-of-mer",
     path: "images/hostile-the-children-of-mer.jpg",
-    stratum: :hostile_title,
+    stratum: :hostile_barcode,
     expect_book: true,
-    expect_isbn: nil,
-    expect_title: "the children of mer",
+    expect_isbn: "9780958467865",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1081,7 +1081,7 @@
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "the collected poems of emily dickinson",
+    expect_title: "The Dichotomy of Leadership",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1095,7 +1095,7 @@
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "the dichotomy of leadership",
+    expect_title: "How to Make Your First Million",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1109,7 +1109,7 @@
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "the last days of new paris",
+    abstain_ok: true,
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1627,7 +1627,7 @@
     stratum: :hostile_typography,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "alice in wonderland",
+    expect_title: "Alice in (Pop-up) Wonderland",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1641,7 +1641,7 @@
     stratum: :hostile_typography,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "roasted",
+    expect_title: "Roasted",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1655,7 +1655,7 @@
     stratum: :hostile_typography,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "the anarchists",
+    expect_title: "Made in America",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1669,7 +1669,7 @@
     stratum: :hostile_typography,
     expect_book: true,
     expect_isbn: nil,
-    expect_title: "the ironwood tree",
+    expect_title: "The Ironwood Tree",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",

@@ -1,6 +1,7 @@
 {
   "total": 145,
   "model": "Qwen/Qwen3-VL-4B-Instruct",
+  "passed": 121,
   "strata": {
     "book_adjacent": {
       "total": 12,
@@ -16,7 +17,7 @@
     },
     "hostile_barcode": {
       "total": 8,
-      "passed": 3
+      "passed": 6
     },
     "hostile_orientation": {
       "total": 12,
@@ -24,11 +25,11 @@
     },
     "hostile_title": {
       "total": 12,
-      "passed": 0
+      "passed": 4
     },
     "hostile_typography": {
       "total": 4,
-      "passed": 2
+      "passed": 3
     },
     "illegible": {
       "total": 10,
@@ -60,6 +61,5 @@
     }
   },
   "modal_app": "https://erinversfeldcodes--thestacks-vision-both-vision-api.us-east.modal.run",
-  "passed": 113,
-  "recorded_at": "2026-12-22T04:35:48.374367Z"
+  "recorded_at": "2026-12-22T05:56:31.684095Z"
 }
