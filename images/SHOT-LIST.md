@@ -1,3 +1,13 @@
+>⚠️ **SUPERSEDED (2026-12-22).** This fill-in worksheet's labels were found to be
+> **scrambled** — several descriptions here sit against the wrong image file (e.g.
+> `hostile-9781401308773-thumb-over-barcode.jpg` is described as *Dead Poets Society*
+> but the file actually holds *The Anarchists*; `...9780552998055-sticker...` is called
+> *Made in America* but holds *Moon-Whales*). The eval corpus
+> (`apps/core/priv/eval/vision_corpus.exs`) was re-audited by viewing every image and
+> is now the ground truth; the images were renamed to match their real content, so the
+> `<img>`/`File:` references below are stale. Kept only as a historical record of how the
+> mislabelling arose.
+
 # Corpus shot list — fill in the blanks
 
 19 of the 122 images need something before they can carry a label that scores.

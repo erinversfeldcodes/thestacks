@@ -860,8 +860,8 @@
     notes: "Barcode present but hard: angled, dim, covered or rotated."
   },
   %{
-    name: "hostile-9780552998055-sticker-over-barcode",
-    path: "images/hostile-9780552998055-sticker-over-barcode.jpg",
+    name: "hostile-moon-whales",
+    path: "images/hostile-moon-whales.jpg",
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
@@ -874,8 +874,8 @@
     notes: "Barcode present but hard: angled, dim, covered or rotated."
   },
   %{
-    name: "hostile-9780670021291-lowlight",
-    path: "images/hostile-9780670021291-lowlight.jpg",
+    name: "hostile-collected-poems-emily-dickinson",
+    path: "images/hostile-collected-poems-emily-dickinson.jpg",
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
@@ -927,8 +927,8 @@
     notes: "Barcode present but hard: angled, dim, covered or rotated."
   },
   %{
-    name: "hostile-9781401308773-thumb-over-barcode",
-    path: "images/hostile-9781401308773-thumb-over-barcode.jpg",
+    name: "hostile-the-anarchists",
+    path: "images/hostile-the-anarchists.jpg",
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
@@ -954,8 +954,8 @@
     notes: "Barcode present but hard: angled, dim, covered or rotated."
   },
   %{
-    name: "hostile-bhagavad-gita-as-it-is",
-    path: "images/hostile-bhagavad-gita-as-it-is.jpg",
+    name: "hostile-dead-poets-society",
+    path: "images/hostile-dead-poets-society.jpg",
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
@@ -1024,8 +1024,8 @@
     notes: "Barcode present but hard: angled, dim, covered or rotated."
   },
   %{
-    name: "hostile-how-to-make-your-first-million",
-    path: "images/hostile-how-to-make-your-first-million.jpg",
+    name: "hostile-peloponnesian-war",
+    path: "images/hostile-peloponnesian-war.jpg",
     stratum: :hostile_barcode,
     expect_book: true,
     expect_isbn: "9780670021291",
@@ -1037,8 +1037,8 @@
     notes: "Barcode present but hard: angled, dim, covered or rotated."
   },
   %{
-    name: "hostile-moon-whales",
-    path: "images/hostile-moon-whales.jpg",
+    name: "hostile-bhagavad-gita-as-it-is",
+    path: "images/hostile-bhagavad-gita-as-it-is.jpg",
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
@@ -1079,8 +1079,8 @@
     notes: "Barcode present but hard: angled, dim, covered or rotated."
   },
   %{
-    name: "hostile-the-collected-poems-of-emily-dickinson",
-    path: "images/hostile-the-collected-poems-of-emily-dickinson.jpg",
+    name: "hostile-dichotomy-of-leadership",
+    path: "images/hostile-dichotomy-of-leadership.jpg",
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
@@ -1093,8 +1093,8 @@
     notes: "Barcode present but hard: angled, dim, covered or rotated."
   },
   %{
-    name: "hostile-the-dichotomy-of-leadership",
-    path: "images/hostile-the-dichotomy-of-leadership.jpg",
+    name: "hostile-how-to-make-your-first-million",
+    path: "images/hostile-how-to-make-your-first-million.jpg",
     stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
@@ -1653,8 +1653,8 @@
     notes: "Title hard to read as text: drawn, decorative or lost in design."
   },
   %{
-    name: "typo-the-anarchists",
-    path: "images/typo-the-anarchists.jpg",
+    name: "typo-made-in-america",
+    path: "images/typo-made-in-america.jpg",
     stratum: :hostile_typography,
     expect_book: true,
     expect_isbn: nil,
