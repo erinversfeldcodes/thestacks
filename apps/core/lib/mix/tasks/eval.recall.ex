@@ -233,10 +233,5 @@ defmodule Mix.Tasks.Eval.Recall do
     list
   end
 
-  defp app_path(rel) do
-    case Application.app_dir(:core) do
-      dir when is_binary(dir) -> Path.join(dir, rel)
-      _ -> Path.join([File.cwd!(), "apps/core", rel])
-    end
-  end
+  defp app_path(rel), do: Path.join(Application.app_dir(:core), rel)
 end
