@@ -952,7 +952,7 @@
   %{
     name: "hostile-bhagavad-gita-as-it-is",
     path: "images/hostile-bhagavad-gita-as-it-is.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
     expect_title: "bhagavad gita as it is",
@@ -966,7 +966,7 @@
   %{
     name: "hostile-blue-bird-picture-book",
     path: "images/hostile-blue-bird-picture-book.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
     expect_title: "blue bird picture book",
@@ -980,7 +980,7 @@
   %{
     name: "hostile-families-belong",
     path: "images/hostile-families-belong.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
     expect_title: "families belong",
@@ -994,7 +994,7 @@
   %{
     name: "hostile-grey-hardcover-emblems",
     path: "images/hostile-grey-hardcover-emblems.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
     expect_title: "grey hardcover emblems",
@@ -1008,7 +1008,7 @@
   %{
     name: "hostile-heart-of-darkness",
     path: "images/hostile-heart-of-darkness.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
     expect_title: "heart of darkness",
@@ -1022,7 +1022,7 @@
   %{
     name: "hostile-how-to-make-your-first-million",
     path: "images/hostile-how-to-make-your-first-million.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
     expect_title: "how to make your first million",
@@ -1036,7 +1036,7 @@
   %{
     name: "hostile-moon-whales",
     path: "images/hostile-moon-whales.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
     expect_title: "moon whales",
@@ -1050,7 +1050,7 @@
   %{
     name: "hostile-star-wars-a-scanimation-book",
     path: "images/hostile-star-wars-a-scanimation-book.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
     expect_title: "star wars a scanimation book",
@@ -1064,7 +1064,7 @@
   %{
     name: "hostile-the-children-of-mer",
     path: "images/hostile-the-children-of-mer.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
     expect_title: "the children of mer",
@@ -1078,7 +1078,7 @@
   %{
     name: "hostile-the-collected-poems-of-emily-dickinson",
     path: "images/hostile-the-collected-poems-of-emily-dickinson.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
     expect_title: "the collected poems of emily dickinson",
@@ -1092,7 +1092,7 @@
   %{
     name: "hostile-the-dichotomy-of-leadership",
     path: "images/hostile-the-dichotomy-of-leadership.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
     expect_title: "the dichotomy of leadership",
@@ -1106,7 +1106,7 @@
   %{
     name: "hostile-the-last-days-of-new-paris",
     path: "images/hostile-the-last-days-of-new-paris.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
     expect_isbn: nil,
     expect_title: "the last days of new paris",
