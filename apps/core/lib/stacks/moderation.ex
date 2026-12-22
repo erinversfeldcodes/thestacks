@@ -449,6 +449,34 @@ defmodule Stacks.Moderation do
   defp do_resolve_and_store(candidate, idx, context) do
     case resolve_candidate(candidate, idx, context) do
       {:ok, isbn, metadata} ->
+        store_if_corroborated(candidate, isbn, metadata, idx, context)
+
+      {:error, reason} ->
+        Logger.warning("Moderation: candidate #{idx} failed to resolve: #{inspect(reason)}")
+        {:rejected, candidate_identifier(candidate), reason}
+    end
+  end
+
+  # ⬛ COVER CORROBORATION GATE (flag-gated, default OFF). On a TITLE-resolved
+  # candidate, confirm with the VLM that the uploaded photo is the SAME BOOK as
+  # the resolved cover before storing — rejecting a non-book object (board game,
+  # box, journal) whose printed text coincidentally matched a real book title
+  # (the `book_adjacent` false-positive class). The VLM judges by title/author
+  # read off the covers, so it is robust to edition art and to a back-cover photo.
+  #
+  # ⚖️ FAIL-OPEN, DELIBERATELY. A cover fetch or compare error returns `:ok`,
+  # never a reject — an infra fault must not cost a reader a real identification.
+  # Barcode-resolved candidates (self-verifying ISBN) skip it entirely.
+  defp store_if_corroborated(candidate, isbn, metadata, idx, context) do
+    case corroborate_cover(candidate, isbn, metadata, context) do
+      {:reject, reason} ->
+        Logger.info(
+          "Moderation: candidate #{idx} ISBN #{isbn} rejected by cover corroboration (#{reason})"
+        )
+
+        {:rejected, isbn, reason}
+
+      :ok ->
         case store_book(isbn, metadata, context) do
           {:ok, book} ->
             {:resolved, isbn, book}
@@ -460,11 +488,68 @@ defmodule Stacks.Moderation do
 
             {:rejected, isbn, store_failure_reason(reason)}
         end
-
-      {:error, reason} ->
-        Logger.warning("Moderation: candidate #{idx} failed to resolve: #{inspect(reason)}")
-        {:rejected, candidate_identifier(candidate), reason}
     end
+  end
+
+  defp corroborate_cover(candidate, isbn, metadata, context) do
+    cond do
+      not cover_corroboration_enabled?() -> :ok
+      candidate_isbn(candidate) != nil -> :ok
+      context[:image_b64] in [nil, ""] -> :ok
+      true -> corroborate_against(cover_url_for(isbn, metadata), context[:image_b64])
+    end
+  end
+
+  defp corroborate_against(nil, _photo_b64), do: :ok
+  defp corroborate_against(url, photo_b64), do: compare_photo_to_cover(photo_b64, url)
+
+  # The cover to corroborate against: the resolver's own `cover_image_url` when it
+  # carried one, else a by-ISBN resolve of the resolved ISBN. The objects
+  # text-resolve to obscure catalogue stubs whose TITLE-search metadata has no
+  # cover; `ISBNResolver.resolve/1` races Google Books + Open Library by ISBN
+  # (cached, fused) and returns the cover when either catalogue has one — which
+  # is what gives the gate a cover to judge. When neither does, there is no
+  # cover anywhere and corroboration fails open rather than guessing.
+  defp cover_url_for(isbn, metadata) do
+    metadata_cover(metadata) || resolved_cover(isbn)
+  end
+
+  defp metadata_cover(metadata) when is_map(metadata),
+    do: present(metadata[:cover_image_url]) || present(metadata["cover_image_url"])
+
+  defp metadata_cover(_), do: nil
+
+  defp resolved_cover(isbn), do: present(ISBNResolver.cover_by_isbn(isbn))
+
+  defp present(v) when is_binary(v) and v != "", do: v
+  defp present(_), do: nil
+
+  defp compare_photo_to_cover(photo_b64, cover_url) do
+    with {:ok, cover_b64} <- fetch_cover_b64(cover_url),
+         {:ok, same_book?} <- AIClient.compare_covers(photo_b64, cover_b64) do
+      if same_book?, do: :ok, else: {:reject, :cover_mismatch}
+    else
+      _ -> :ok
+    end
+  rescue
+    # Defence-in-depth: a corroboration fault must NEVER crash the hard gate or
+    # reject a real book. Any raise fails open.
+    _ -> :ok
+  end
+
+  defp fetch_cover_b64(url), do: cover_fetcher().fetch_b64(url)
+
+  # Seam (see `:isbn_http_client`): the cover-byte fetch is an outbound transport,
+  # so a test must be able to swap it. Default is the live fetcher; test config
+  # points it at a no-network mock.
+  defp cover_fetcher, do: Application.get_env(:core, :cover_fetcher, Stacks.Books.CoverFetcher)
+
+  defp cover_corroboration_enabled? do
+    Application.get_env(
+      :core,
+      :cover_corroboration,
+      System.get_env("COVER_CORROBORATION") == "1"
+    )
   end
 
   defp check_confidence(candidate, idx) do

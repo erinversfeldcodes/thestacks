@@ -51,6 +51,27 @@ defmodule Stacks.Books.ISBNResolverTest do
     }
   end
 
+  describe "cover_by_isbn/1" do
+    test "returns the Google Books thumbnail for the ISBN" do
+      MockHttpClient.put_response(
+        "googleapis.com",
+        {:ok,
+         %{"items" => [%{"volumeInfo" => %{"imageLinks" => %{"thumbnail" => "http://gb/c.jpg"}}}]}}
+      )
+
+      assert ISBNResolver.cover_by_isbn("9780743273565") == "http://gb/c.jpg"
+    end
+
+    test "returns nil when Google Books has no item for the ISBN" do
+      MockHttpClient.put_response("googleapis.com", {:ok, %{"items" => []}})
+      assert ISBNResolver.cover_by_isbn("9780000000000") == nil
+    end
+
+    test "returns nil for a blank ISBN without a request" do
+      assert ISBNResolver.cover_by_isbn("") == nil
+    end
+  end
+
   defp ol_search_doc(opts \\ []) do
     doc = %{
       "isbn" => opts[:isbn] || ["9780743273565"],

@@ -83,6 +83,7 @@ config :core, :vision_client, Stacks.AI.MockClient
 
 config :core, :validate_event_payload_contract, true
 config :core, :isbn_http_client, Stacks.Books.MockHttpClient
+config :core, :cover_fetcher, Stacks.Books.MockCoverFetcher
 config :core, :isbn_resolver_cache_enabled, false
 config :core, :title_search_cache_enabled, false
 

@@ -124,6 +124,22 @@ defmodule Stacks.Books.ISBNResolver do
     Application.get_env(:core, :isbn_resolver_cache_enabled, true)
   end
 
+  @doc """
+  The Google Books cover thumbnail for an ISBN, or `nil`. A direct by-ISBN
+  lookup (not `resolve/1`, whose race-first-success can return an Open Library
+  record that has no cover and kill the Google Books task that did). Used by the
+  cover-corroboration gate, which needs the resolved book's cover to compare.
+  """
+  @spec cover_by_isbn(String.t()) :: String.t() | nil
+  def cover_by_isbn(isbn) when is_binary(isbn) and isbn != "" do
+    case make_request(google_books_url("q=isbn:#{isbn}&maxResults=1")) do
+      {:ok, %{"items" => [item | _]}} -> get_in(item, ["volumeInfo", "imageLinks", "thumbnail"])
+      _ -> nil
+    end
+  end
+
+  def cover_by_isbn(_), do: nil
+
   defp race_resolve(isbn) do
     ol = Task.async(fn -> resolve_open_library(isbn) end)
     gb = Task.async(fn -> resolve_google_books(isbn) end)
@@ -637,6 +653,7 @@ defmodule Stacks.Books.ISBNResolver do
         author: if(author_str != "", do: author_str, else: nil),
         subjects: doc |> Map.get("subject", []) |> Enum.take(5),
         publication_year: doc["first_publish_year"],
+        cover_image_url: ol_search_cover_url(doc),
         source: :open_library
       }
 
@@ -971,6 +988,14 @@ defmodule Stacks.Books.ISBNResolver do
   end
 
   defp parse_google_books(_), do: {:error, :not_found}
+
+  # OL search docs expose a numeric cover id (`cover_i`) when the work has a
+  # cover; the search builder above would otherwise drop it, leaving a
+  # title-resolved candidate with no cover for the corroboration gate to judge.
+  defp ol_search_cover_url(%{"cover_i" => id}) when is_integer(id),
+    do: "https://covers.openlibrary.org/b/id/#{id}-L.jpg"
+
+  defp ol_search_cover_url(_), do: nil
 
   defp parse_year(nil), do: nil
 

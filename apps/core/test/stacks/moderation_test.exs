@@ -608,6 +608,57 @@ defmodule Stacks.ModerationTest do
     end
   end
 
+  describe "run_pipeline/1 — cover corroboration (flag-gated)" do
+    setup do
+      Application.put_env(:core, :cover_corroboration, true)
+
+      on_exit(fn ->
+        Application.delete_env(:core, :cover_corroboration)
+        Application.delete_env(:core, :mock_cover_fetch)
+      end)
+
+      # A title-only candidate resolves through the title search to a real ISBN
+      # whose OL doc carries a cover id — so the gate has a cover to judge.
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [cover_corroboration_doc()]}}
+      )
+
+      :ok
+    end
+
+    test "rejects a title-resolved candidate whose cover is a different book" do
+      Application.put_env(:core, :mock_cover_fetch, {:ok, Base.encode64("cover-bytes")})
+      MockClient.put_response("compare", {:ok, %{"same_book" => false}})
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "keeps a title-resolved candidate whose cover is the same book" do
+      Application.put_env(:core, :mock_cover_fetch, {:ok, Base.encode64("cover-bytes")})
+      MockClient.put_response("compare", {:ok, %{"same_book" => true}})
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:ok, %{resolved: [_book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "fails open (keeps the book) when the cover cannot be fetched" do
+      # :mock_cover_fetch unset -> the fetcher errors -> corroboration fails open,
+      # so an infra fault never costs a reader a real identification.
+      MockClient.put_response("compare", {:ok, %{"same_book" => false}})
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:ok, %{resolved: [_book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+  end
+
   @gatsby "9780743273565"
 
   defp local_ocr,
@@ -627,6 +678,19 @@ defmodule Stacks.ModerationTest do
       )
 
   defp compound_title, do: books_with_isbns([@gatsby, "9780385333481"])
+
+  defp title_only_candidate,
+    do: book_response([book_candidate(title: "Propolis", confidence: 0.9)], confidence: 0.95)
+
+  defp cover_corroboration_doc,
+    do: %{
+      "isbn" => [@gatsby],
+      "title" => "Propolis",
+      "author_name" => ["A. Beekeeper"],
+      "subject" => ["beekeeping"],
+      "first_publish_year" => 2019,
+      "cover_i" => 123
+    }
 
   defp no_resolvable, do: book_response([book_candidate()])
 

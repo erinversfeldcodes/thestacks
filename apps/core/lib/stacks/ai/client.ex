@@ -68,6 +68,20 @@ defmodule Stacks.AI.Client do
     end
   end
 
+  @doc """
+  Cover corroboration: does the uploaded photo show the same book as a resolved
+  candidate's cover? Reuses the deployed VLM via POST /compare (no new model).
+  Both images base64; returns `{:ok, same_book?}` or `{:error, reason}`.
+  """
+  @spec compare_covers(String.t(), String.t()) :: {:ok, boolean()} | {:error, term()}
+  def compare_covers(photo_b64, cover_b64) do
+    case call_vision("compare", %{photo: photo_b64, cover: cover_b64}) do
+      {:ok, %{"same_book" => same}} -> {:ok, same == true}
+      {:ok, _} -> {:error, :malformed_compare_response}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
   defp do_call_vision(endpoint, payload) do
     case Budget.check_budget(:modal) do
       :ok ->
@@ -108,6 +122,7 @@ defmodule Stacks.AI.Client do
   defp endpoint_path("analyze"), do: "analyze"
   defp endpoint_path("embed"), do: "embed"
   defp endpoint_path("extract_document"), do: "extract-document"
+  defp endpoint_path("compare"), do: "compare"
 
   defp endpoint_path(other) do
     raise ArgumentError, "unknown vision endpoint: #{inspect(other)}"
