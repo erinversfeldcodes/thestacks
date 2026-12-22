@@ -92,6 +92,7 @@
     stratum: :text_clutter,
     expect_book: true,
     expect_isbn: nil,
+    expect_titles: ["The Kite Runner", "Klara and the Sun", "The Idiot", "The Cost of Living"],
     provenance: %{photographer: "owner", captured: "2026-08-19", source: :owned},
     notes:
       "Competing text in frame. Tests that the model picks the book rather than the loudest string."
@@ -1052,9 +1053,10 @@
   %{
     name: "hostile-star-wars-a-scanimation-book",
     path: "images/hostile-star-wars-a-scanimation-book.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
-    expect_isbn: "9781484752222",
+    expect_isbn: nil,
+    expect_title: "Scanimation",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
@@ -1065,9 +1067,10 @@
   %{
     name: "hostile-the-children-of-mer",
     path: "images/hostile-the-children-of-mer.jpg",
-    stratum: :hostile_barcode,
+    stratum: :hostile_title,
     expect_book: true,
-    expect_isbn: "9780958467865",
+    expect_isbn: nil,
+    expect_title: "The Children of Mer",
     provenance: %{
       photographer: "owner",
       captured: "2026-11-13",
