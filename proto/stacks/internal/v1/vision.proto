@@ -509,3 +509,31 @@ message CompareCoversResponse {
   // Short rationale for logs/operator eyes. NEVER parsed.
   string reason = 3 [json_name = "reason"];
 }
+
+// POST /read-back — back-cover rescue: when the extract classifies BOOK but
+// returns no candidates (the hostile_title back-cover class), transcribe what
+// is actually visible instead of discarding it. A SEPARATE ask on purpose: the
+// 2026-11-13 attempt to request ISBNs inside the global extract prompt
+// collapsed clear_cover (the caution generalised) and copied the template's
+// example ISBN onto unrelated books — this prompt fires only on an empty
+// extract and carries no example ISBN. Core validates the digits' check digit,
+// cross-checks via cover corroboration, and only then trusts anything here.
+message ReadBackTextRequest {
+  // Base64-encoded uploaded photo (the reader's image).
+  string image = 1 [json_name = "image"];
+}
+
+// Response from POST /read-back. Every field is a TRANSCRIPTION CLAIM, not an
+// identification — core treats each as unverified until the checksum / title
+// search / cover gate has had its say.
+message ReadBackTextResponse {
+  // The visible text, transcribed (blurb paragraph, credits lines, headers).
+  string raw_text = 1 [json_name = "raw_text"];
+  // The human-readable ISBN digit line printed near the barcode, as printed;
+  // empty when none is legible. May be partial — core checksums before use.
+  string isbn_text = 2 [json_name = "isbn_text"];
+  // The book's own title, ONLY if the visible text itself names it.
+  string title = 3 [json_name = "title"];
+  // The book's own author, under the same only-if-printed rule as `title`.
+  string author = 4 [json_name = "author"];
+}

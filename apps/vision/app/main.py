@@ -28,6 +28,8 @@ from app.proto.gen.vision import (
     ExtractedBook,
     GpuDispatch,
     OcrAttempt,
+    ReadBackTextRequest,
+    ReadBackTextResponse,
     StageTimings,
 )
 from app.services.cover_text import CoverText, read_cover_text
@@ -654,6 +656,27 @@ async def compare(request: Request, body: CompareCoversRequest) -> CompareCovers
         same_book=bool(result.get("same_book", False)),
         confidence=float(result.get("confidence") or 0.0),
         reason=str(result.get("reason") or ""),
+    )
+
+
+@app.post(
+    "/read-back",
+    response_model=ReadBackTextResponse,
+    status_code=200,
+    dependencies=[Depends(verify_hmac)],
+)
+async def read_back(request: Request, body: ReadBackTextRequest) -> ReadBackTextResponse:
+    """Back-cover rescue: transcribe the visible text and the printed ISBN line
+    of a photo whose extract came back empty. A separate ask on the existing
+    model; every field of the reply is an unverified transcription claim that
+    core checksums / cover-corroborates before trusting."""
+    client: VisionClient = request.app.state.vision_client
+    result = await client.read_back_text(body.image)
+    return ReadBackTextResponse(
+        raw_text=str(result.get("raw_text") or ""),
+        isbn_text=str(result.get("isbn_text") or ""),
+        title=str(result.get("title") or ""),
+        author=str(result.get("author") or ""),
     )
 
 

@@ -336,8 +336,12 @@ _BACKTEXT_PROMPT = (
     '2. "isbn_text": the ISBN printed as text near the barcode (the human-readable digit '
     "line), transcribed digit by digit exactly as printed; null if none is legible. "
     "Do NOT guess, reconstruct, or complete digits you cannot clearly see.\n"
+    '3. "title" and "author": ONLY if the visible text itself names this book\'s own '
+    "title or author (a header line, a credits line, a thumbnail of its own cover), "
+    "give them exactly as printed; null when the text does not say. Never infer them "
+    "from artwork or from memory of similar books.\n"
     "Respond with ONLY valid JSON, no explanation, no code fences:\n"
-    '{"raw_text": "...", "isbn_text": null}'
+    '{"raw_text": "...", "isbn_text": null, "title": null, "author": null}'
 )
 
 
