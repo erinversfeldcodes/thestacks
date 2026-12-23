@@ -140,6 +140,38 @@ defmodule Stacks.Books.ISBNResolver do
 
   def cover_by_isbn(_), do: nil
 
+  @doc """
+  Google Books FULL-TEXT candidates for a distinctive transcribed phrase — the
+  back-cover blurb rescue's last tier. The phrase is sent quoted so GB matches
+  it inside descriptions and body text. Returns up to three `%{title:, author:}`
+  maps; every one is a GUESS the caller must verify (title search + cover
+  corroboration), never an identification.
+  """
+  @spec fulltext_candidates(String.t()) :: [%{title: String.t(), author: String.t() | nil}]
+  def fulltext_candidates(phrase) when is_binary(phrase) and phrase != "" do
+    query = URI.encode_www_form(~s("#{phrase}"))
+
+    case make_request(google_books_url("q=#{query}&maxResults=3")) do
+      {:ok, %{"items" => items}} when is_list(items) ->
+        items |> Enum.map(&fulltext_candidate/1) |> Enum.reject(&is_nil/1)
+
+      _ ->
+        []
+    end
+  end
+
+  def fulltext_candidates(_), do: []
+
+  defp fulltext_candidate(item) do
+    info = item["volumeInfo"] || %{}
+    title = info["title"]
+    authors = info |> Map.get("authors", []) |> Enum.join(", ")
+
+    if is_binary(title) and title != "" do
+      %{title: title, author: if(authors != "", do: authors, else: nil)}
+    end
+  end
+
   defp race_resolve(isbn) do
     ol = Task.async(fn -> resolve_open_library(isbn) end)
     gb = Task.async(fn -> resolve_google_books(isbn) end)

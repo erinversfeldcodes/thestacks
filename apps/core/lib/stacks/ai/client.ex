@@ -82,6 +82,16 @@ defmodule Stacks.AI.Client do
     end
   end
 
+  @doc """
+  Back-cover rescue: transcribe what is visible on a photo whose extract came
+  back empty — the blurb text, the printed ISBN line, and the title/author only
+  when the text itself names them. POST /read-back on the sidecar; same VLM,
+  SEPARATE ask (the global extract prompt is deliberately untouched). Every
+  field of the reply is an unverified transcription claim.
+  """
+  @spec read_back_text(String.t()) :: {:ok, map()} | {:error, term()}
+  def read_back_text(image_b64), do: call_vision("read_back", %{image: image_b64})
+
   defp do_call_vision(endpoint, payload) do
     case Budget.check_budget(:modal) do
       :ok ->
@@ -123,6 +133,7 @@ defmodule Stacks.AI.Client do
   defp endpoint_path("embed"), do: "embed"
   defp endpoint_path("extract_document"), do: "extract-document"
   defp endpoint_path("compare"), do: "compare"
+  defp endpoint_path("read_back"), do: "read-back"
 
   defp endpoint_path(other) do
     raise ArgumentError, "unknown vision endpoint: #{inspect(other)}"

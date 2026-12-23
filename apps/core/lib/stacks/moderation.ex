@@ -267,9 +267,9 @@ defmodule Stacks.Moderation do
 
   defp analyze(payload, context) do
     case AIClient.call_vision("analyze", payload) do
-      {:ok, %{"classification" => "CLASSIFICATION_RESULT_BOOK", "books" => []}} ->
+      {:ok, %{"classification" => "CLASSIFICATION_RESULT_BOOK", "books" => []} = resp} ->
         emit_classification(:book)
-        {:error, :isbn_not_found}
+        backtext_rescue(payload, context, resp)
 
       {:ok, %{"classification" => "CLASSIFICATION_RESULT_BOOK", "books" => books} = resp}
       when is_list(books) ->
@@ -296,6 +296,140 @@ defmodule Stacks.Moderation do
 
         {:error, VisionError.from_transport(:unrecognised_response)}
     end
+  end
+
+  @rescue_source "backtext_rescue"
+
+  # BACK-COVER RESCUE (`BACKTEXT_RESCUE`, default OFF). The hostile_title
+  # failures are back covers: the extract classifies BOOK, finds nothing
+  # title-shaped, and returns [] — discarding the blurb and the printed ISBN
+  # line it was looking at. This asks the sidecar to TRANSCRIBE that text (a
+  # SEPARATE ask: the 2026-11-13 attempt to request ISBNs inside the global
+  # extract prompt collapsed clear_cover, so that prompt stays untouched and
+  # this fires only on an empty extract) and feeds the claims through the
+  # normal gauntlet: check digit on the ISBN, title search + scorer on the
+  # title, Google Books full-text on the blurb — and EVERY rescue candidate
+  # must clear the cover-corroboration gate before it stores, because a
+  # transcription claim has no barcode behind it.
+  defp backtext_rescue(payload, context, resp) do
+    with true <- backtext_rescue_enabled?(),
+         image when is_binary(image) and image != "" <- Map.get(payload, :image),
+         {:ok, read} <- AIClient.read_back_text(image) do
+      context_with_source = Map.put(context, :vision_model_used, Map.get(resp, "model_used"))
+      rescue_resolve(read, context_with_source, resp)
+    else
+      _ -> {:error, :isbn_not_found}
+    end
+  end
+
+  defp rescue_resolve(read, context, resp) do
+    case rescue_candidates(read) do
+      [] ->
+        blurb_fallback(read, context, resp)
+
+      candidates ->
+        Logger.info("Moderation: back-text rescue trying #{length(candidates)} candidate(s)")
+
+        case candidates |> resolve_and_store_all(context) |> put_cold(resp) do
+          {:error, :isbn_not_found} -> blurb_fallback(read, context, resp)
+          outcome -> outcome
+        end
+    end
+  end
+
+  defp rescue_candidates(read),
+    do: rescue_isbn_candidate(read) ++ rescue_title_candidate(read)
+
+  defp rescue_isbn_candidate(%{"isbn_text" => text}) when is_binary(text) and text != "" do
+    stripped = String.replace(text, ~r/[\s-]/, "")
+
+    if ISBN.valid_isbn_checksum?(stripped) do
+      [rescue_candidate(%{"potential_isbns" => [stripped]})]
+    else
+      Logger.info(
+        "Moderation: rescue read ISBN #{inspect(text)} that fails its check digit — discarded"
+      )
+
+      []
+    end
+  end
+
+  defp rescue_isbn_candidate(_), do: []
+
+  defp rescue_title_candidate(%{"title" => title} = read) do
+    case normalise_nullish_text(title) do
+      read_title when is_binary(read_title) and read_title != "" ->
+        [
+          rescue_candidate(%{
+            "title" => read_title,
+            "author" => normalise_nullish_text(read["author"]),
+            "raw_text" => normalise_nullish_text(read["raw_text"])
+          })
+        ]
+
+      _ ->
+        []
+    end
+  end
+
+  defp rescue_title_candidate(_), do: []
+
+  defp rescue_candidate(fields) do
+    Map.merge(
+      %{
+        "title" => nil,
+        "author" => nil,
+        "raw_text" => nil,
+        "potential_isbns" => [],
+        "source" => @rescue_source
+      },
+      fields
+    )
+  end
+
+  defp rescue_candidate?(candidate), do: candidate["source"] == @rescue_source
+
+  # The blurb tier: a distinctive opening phrase of the transcribed back text,
+  # searched FULL-TEXT on Google Books. Guesses are tried ONE AT A TIME and
+  # each must survive the whole pipeline (title search, scorer, cover gate) —
+  # first survivor wins, so one photo never stores two blurb guesses.
+  defp blurb_fallback(read, context, resp) do
+    with phrase when is_binary(phrase) <- blurb_phrase(read["raw_text"]),
+         [_ | _] = guesses <- ISBNResolver.fulltext_candidates(phrase) do
+      Logger.info("Moderation: blurb search returned #{length(guesses)} guess(es)")
+      first_resolving(guesses, context, resp)
+    else
+      _ -> {:error, :isbn_not_found}
+    end
+  end
+
+  defp first_resolving([], _context, _resp), do: {:error, :isbn_not_found}
+
+  defp first_resolving([guess | rest], context, resp) do
+    candidate = rescue_candidate(%{"title" => guess.title, "author" => guess.author})
+
+    case [candidate] |> resolve_and_store_all(context) |> put_cold(resp) do
+      {:ok, _} = resolved -> resolved
+      _ -> first_resolving(rest, context, resp)
+    end
+  end
+
+  defp blurb_phrase(raw) when is_binary(raw) do
+    raw
+    |> String.split(~r/\n+/)
+    |> Enum.map(&String.trim/1)
+    |> Enum.filter(&(&1 |> String.split() |> length() >= 6))
+    |> Enum.max_by(&String.length/1, fn -> nil end)
+    |> blurb_opening()
+  end
+
+  defp blurb_phrase(_), do: nil
+
+  defp blurb_opening(nil), do: nil
+  defp blurb_opening(line), do: line |> String.split() |> Enum.take(10) |> Enum.join(" ")
+
+  defp backtext_rescue_enabled? do
+    Application.get_env(:core, :backtext_rescue, System.get_env("BACKTEXT_RESCUE") == "1")
   end
 
   defp emit_classification(outcome) do
@@ -493,10 +627,23 @@ defmodule Stacks.Moderation do
 
   defp corroborate_cover(candidate, isbn, metadata, context) do
     cond do
-      not cover_corroboration_enabled?() -> :ok
-      candidate_isbn(candidate) != nil -> :ok
-      context[:image_b64] in [nil, ""] -> :ok
-      true -> corroborate_against(cover_url_for(isbn, metadata), context[:image_b64])
+      context[:image_b64] in [nil, ""] ->
+        :ok
+
+      # A rescue candidate is a TRANSCRIPTION CLAIM with no barcode behind it:
+      # it corroborates whenever a photo exists, independent of the
+      # corroboration flag, or the rescue would trust its own guesses.
+      rescue_candidate?(candidate) ->
+        corroborate_against(cover_url_for(isbn, metadata), context[:image_b64])
+
+      not cover_corroboration_enabled?() ->
+        :ok
+
+      candidate_isbn(candidate) != nil ->
+        :ok
+
+      true ->
+        corroborate_against(cover_url_for(isbn, metadata), context[:image_b64])
     end
   end
 

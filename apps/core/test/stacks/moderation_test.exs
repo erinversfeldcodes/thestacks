@@ -659,6 +659,127 @@ defmodule Stacks.ModerationTest do
     end
   end
 
+  describe "run_pipeline/1 — back-text rescue (flag-gated)" do
+    setup do
+      Application.put_env(:core, :backtext_rescue, true)
+
+      on_exit(fn ->
+        Application.delete_env(:core, :backtext_rescue)
+        Application.delete_env(:core, :mock_cover_fetch)
+      end)
+
+      :ok
+    end
+
+    test "a checksum-valid transcribed ISBN resolves through the hard gate" do
+      MockClient.put_response("read_back", {:ok, %{"isbn_text" => "978-0-7432-7356-5"}})
+
+      MockHttpClient.put_response(
+        "openlibrary.org/api/books",
+        {:ok, %{"ISBN:9780743273565" => %{"title" => "The Great Gatsby"}}}
+      )
+
+      with_vision(empty_extract(), fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        # Literal, not @gatsby: this describe compiles BEFORE that attribute line.
+        assert edition.isbn == "9780743273565"
+      end)
+    end
+
+    test "a transcribed ISBN that fails its check digit is discarded" do
+      MockClient.put_response("read_back", {:ok, %{"isbn_text" => "9780743273566"}})
+
+      with_vision(empty_extract(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "a rescue ISBN is cover-corroborated even with the corroboration flag off: mismatch rejects" do
+      MockClient.put_response("read_back", {:ok, %{"isbn_text" => "978-0-7432-7356-5"}})
+      MockHttpClient.put_response("googleapis.com", {:ok, gb_isbn_item_with_cover()})
+      Application.put_env(:core, :mock_cover_fetch, {:ok, Base.encode64("cover-bytes")})
+      MockClient.put_response("compare", {:ok, %{"same_book" => false}})
+
+      with_vision(empty_extract(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "the same rescue ISBN stores when the cover matches (the pair that pins the gate ran)" do
+      MockClient.put_response("read_back", {:ok, %{"isbn_text" => "978-0-7432-7356-5"}})
+      MockHttpClient.put_response("googleapis.com", {:ok, gb_isbn_item_with_cover()})
+      Application.put_env(:core, :mock_cover_fetch, {:ok, Base.encode64("cover-bytes")})
+      MockClient.put_response("compare", {:ok, %{"same_book" => true}})
+
+      with_vision(empty_extract(), fn ->
+        assert {:ok, %{resolved: [_book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "a transcribed title resolves through the title search" do
+      MockClient.put_response("read_back", {:ok, %{"title" => "The Great Gatsby"}})
+
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [rescue_search_doc()]}}
+      )
+
+      with_vision(empty_extract(), fn ->
+        assert {:ok, %{resolved: [_book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "a blurb with no title or ISBN resolves via full-text search" do
+      MockClient.put_response(
+        "read_back",
+        {:ok,
+         %{"raw_text" => "Todd and his friends at the academy can hardly believe their luck"}}
+      )
+
+      MockHttpClient.put_response(
+        "googleapis.com",
+        {:ok,
+         %{
+           "items" => [
+             %{
+               "volumeInfo" => %{
+                 "title" => "The Great Gatsby",
+                 "authors" => ["F. Scott Fitzgerald"]
+               }
+             }
+           ]
+         }}
+      )
+
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [rescue_search_doc()]}}
+      )
+
+      with_vision(empty_extract(), fn ->
+        assert {:ok, %{resolved: [_book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "the rescue is OFF by default" do
+      Application.delete_env(:core, :backtext_rescue)
+      MockClient.put_response("read_back", {:ok, %{"title" => "The Great Gatsby"}})
+
+      with_vision(empty_extract(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+  end
+
   @gatsby "9780743273565"
 
   defp local_ocr,
@@ -678,6 +799,31 @@ defmodule Stacks.ModerationTest do
       )
 
   defp compound_title, do: books_with_isbns([@gatsby, "9780385333481"])
+
+  defp empty_extract, do: book_response([])
+
+  defp rescue_search_doc,
+    do: %{
+      "isbn" => [@gatsby],
+      "title" => "The Great Gatsby",
+      "author_name" => ["F. Scott Fitzgerald"],
+      "subject" => ["American fiction"],
+      "first_publish_year" => 1925
+    }
+
+  defp gb_isbn_item_with_cover,
+    do: %{
+      "items" => [
+        %{
+          "volumeInfo" => %{
+            "title" => "The Great Gatsby",
+            "authors" => ["F. Scott Fitzgerald"],
+            "imageLinks" => %{"thumbnail" => "http://gb/c.jpg"},
+            "industryIdentifiers" => [%{"type" => "ISBN_13", "identifier" => @gatsby}]
+          }
+        }
+      ]
+    }
 
   defp title_only_candidate,
     do: book_response([book_candidate(title: "Propolis", confidence: 0.9)], confidence: 0.95)

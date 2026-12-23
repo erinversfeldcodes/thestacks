@@ -1274,6 +1274,7 @@ fly secrets set \
     ${SMOKE_TESTS_ENABLED:+SMOKE_TESTS_ENABLED="${SMOKE_TESTS_ENABLED}"} \
     ${EMAIL_FROM:+EMAIL_FROM="${EMAIL_FROM}"} \
     COVER_CORROBORATION="1" \
+    BACKTEXT_RESCUE="1" \
     --app "${CORE_APP}" --stage
 
 if [[ "$PROD_MODE" -eq 1 ]]; then
