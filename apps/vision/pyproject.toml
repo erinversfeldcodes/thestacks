@@ -49,6 +49,14 @@ ignore_missing_imports = true
 module = ["sentence_transformers.*", "fitz.*", "docx.*", "ebooklib.*"]
 ignore_missing_imports = true
 
+# zxing-cpp is the robust-barcode decoder: installed in the Modal image only
+# when VISION_BARCODE_ROBUST is set (the import is inside a try and the path
+# no-ops without it), so like the GPU libraries it never exists in this venv
+# or CI. Per-module for the same reason as everything above.
+[[tool.mypy.overrides]]
+module = "zxingcpp.*"
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

@@ -652,9 +652,10 @@ async def compare(request: Request, body: CompareCoversRequest) -> CompareCovers
     outbound fetch."""
     client: VisionClient = request.app.state.vision_client
     result = await client.compare_covers(body.photo, body.cover)
+    raw_confidence = result.get("confidence")
     return CompareCoversResponse(
         same_book=bool(result.get("same_book", False)),
-        confidence=float(result.get("confidence") or 0.0),
+        confidence=float(raw_confidence) if isinstance(raw_confidence, (int, float)) else 0.0,
         reason=str(result.get("reason") or ""),
     )
 

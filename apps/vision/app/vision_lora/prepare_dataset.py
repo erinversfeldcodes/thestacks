@@ -62,8 +62,13 @@ _QUERIES = (
 
 
 def _get(url: str) -> bytes:
+    # Catalogue-provided https URLs only (OL/GB cover + API endpoints); refusing
+    # anything else means the dynamic-scheme (file://) risk the semgrep rule
+    # flags cannot arise.
+    if not url.startswith("https://"):
+        raise ValueError(f"refusing non-https URL: {url[:40]!r}")
     req = urllib.request.Request(url, headers={"User-Agent": _UA})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with urllib.request.urlopen(req, timeout=30) as r:  # nosemgrep
         return bytes(r.read())
 
 
