@@ -1260,7 +1260,15 @@ jobs:
         needs.changes.outputs.lockfiles == 'true'
       )
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # ⚖️ 150, not 60: on a vision-touching push the deploy step ALSO runs the
+    # required `mix eval.vision` gate against the fresh sidecar — 145 images of
+    # GPU inference (~65-70 min with the crop pass baked into the prod config)
+    # on top of the stack deploys, the ZAP scan, and the two Playwright passes
+    # that follow. 60 killed a healthy, progressing run at the ZAP stage
+    # (2026-12-23, run 51304149885). Non-vision pushes skip the eval via
+    # SKIP_VISION_EVAL below and still finish in ~30, so the higher ceiling
+    # only bounds the worst case; it is a hang backstop, not a target.
+    timeout-minutes: 150
     env:
       FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       NEON_STAGING_PROJECT_ID: ${{ secrets.NEON_STAGING_PROJECT_ID }}
