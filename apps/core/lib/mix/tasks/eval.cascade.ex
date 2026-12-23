@@ -171,6 +171,10 @@ defmodule Mix.Tasks.Eval.Cascade do
         # so one throttled burst does not poison the cases behind it.
         :fuse.reset(:open_library_fuse)
         :fuse.reset(:google_books_fuse)
+        # The vision fuse too: a transient DNS blip once melted it mid-run and
+        # the 65 cases behind it all scored :circuit_open — the exact poisoning
+        # this reset block exists to prevent.
+        :fuse.reset(:vision_fuse)
         Process.sleep(500)
         started = System.monotonic_time(:millisecond)
 
@@ -191,6 +195,7 @@ defmodule Mix.Tasks.Eval.Cascade do
               Process.sleep(15_000)
               :fuse.reset(:open_library_fuse)
               :fuse.reset(:google_books_fuse)
+              :fuse.reset(:vision_fuse)
               _ = drain_calls([])
 
               Stacks.Moderation.run_pipeline(%{
