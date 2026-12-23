@@ -1211,6 +1211,80 @@ jobs:
       - name: Render gate — every panel renders non-empty
         run: bash scripts/dashboard-render-gate.sh
 
+  # The vision-model regression gate as its OWN job — lifted out of
+  # deploy-preview (2026-12-23) after preemptible-GPU eval wall-clock twice
+  # cancelled the whole deploy before Playwright ran. It deploys the branch's
+  # vision image (the SAME lever flags a deployed stack bakes in), scores it
+  # against the committed `vision_baseline.json`, and stops the run-scoped app
+  # after. The preview deploys in parallel with SKIP_VISION_EVAL=1; prod/stack
+  # deploys keep the inline gate in deploy-stack.sh. See
+  # scripts/eval-vision-gate.sh for the gate semantics and verdict wording.
+  vision-eval:
+    needs: [changes, versions]
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    # GPU preemption makes the eval's wall-time structurally variable: the
+    # healthy pace is ~60-70 min, and an observed bad spot-capacity day ran
+    # ~2h (2026-12-23). A hang backstop, not a target.
+    timeout-minutes: 240
+    services:
+      postgres:
+        image: pgvector/pgvector:pg${{ needs.versions.outputs.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: stacks_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      MIX_ENV: dev
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/stacks_dev
+      CLOAK_KEY: ${{ secrets.CLOAK_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: ${{ needs.versions.outputs.otp }}
+          elixir-version: ${{ needs.versions.outputs.elixir }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deps
+            _build
+          key: mix-${{ runner.os }}-otp${{ needs.versions.outputs.otp }}-elixir${{ needs.versions.outputs.elixir }}-${{ hashFiles('mix.lock') }}
+          restore-keys: mix-${{ runner.os }}-otp${{ needs.versions.outputs.otp }}-elixir${{ needs.versions.outputs.elixir }}-
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ needs.versions.outputs.python }}
+          cache: pip
+      - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
+        with:
+          github_token: ${{ github.token }}
+      - name: Install Elixir deps
+        run: mix deps.get
+      - name: Generate proto artifacts (Elixir for the eval, Python for the Modal image)
+        run: |
+          scripts/gen-ecto-proto.sh
+          python3 scripts/gen_python_proto.py
+          python3 scripts/gen_python_proto.py --language elixir
+      - name: Install Modal
+        # Must match apps/vision/requirements.txt (see deploy-preview's pin).
+        run: pip install modal==1.6.4
+      - name: Migrate the gate database (the eval's budget check reads op.ai_spend)
+        run: mix ecto.create && mix ecto.migrate
+      - name: Deploy the vision image and score it against the baseline
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          VISION_HMAC_SECRET: ${{ secrets.VISION_HMAC_SECRET }}
+          EVAL_SUFFIX: ci${{ github.run_id }}
+        run: scripts/eval-vision-gate.sh
+
   deploy-preview:
     # The preview stack is what the IDOR gate and the deployed E2E run against,
     # so a preview built from code whose tests have not passed makes those runs
@@ -1260,15 +1334,11 @@ jobs:
         needs.changes.outputs.lockfiles == 'true'
       )
     runs-on: ubuntu-latest
-    # ⚖️ 150, not 60: on a vision-touching push the deploy step ALSO runs the
-    # required `mix eval.vision` gate against the fresh sidecar — 145 images of
-    # GPU inference (~65-70 min with the crop pass baked into the prod config)
-    # on top of the stack deploys, the ZAP scan, and the two Playwright passes
-    # that follow. 60 killed a healthy, progressing run at the ZAP stage
-    # (2026-12-23, run 51304149885). Non-vision pushes skip the eval via
-    # SKIP_VISION_EVAL below and still finish in ~30, so the higher ceiling
-    # only bounds the worst case; it is a hang backstop, not a target.
-    timeout-minutes: 150
+    # 90: the vision eval moved to its own `vision-eval` job (2026-12-23),
+    # so this job is back to deploys (~12 min observed) + ZAP + the two
+    # Playwright passes. 60 used to fit that; 90 is the hang backstop now that
+    # the stack carries three Modal services.
+    timeout-minutes: 90
     env:
       FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       NEON_STAGING_PROJECT_ID: ${{ secrets.NEON_STAGING_PROJECT_ID }}
@@ -1300,13 +1370,14 @@ jobs:
       # vision warmup and fails every upload spec at its "Reading your photo…"
       # wait. A preview-only bucket, never production's.
       R2_PREVIEW_BUCKET_NAME: ${{ secrets.R2_PREVIEW_BUCKET_NAME }}
-      # Skip the slow, inference-heavy `mix eval.vision` scoring when this push
-      # did not touch apps/vision: the model is unchanged, so the score is
-      # unchanged, and re-scoring it just burns wall-clock toward the 60-min cap
-      # (the recent deploy-preview cancels were all on non-vision pushes). An
-      # empty value leaves the eval REQUIRED, which deploy-stack.sh enforces on
-      # vision pushes and on prod/stack deploys.
-      SKIP_VISION_EVAL: ${{ needs.changes.outputs.python != 'true' && '1' || '' }}
+      # ALWAYS skipped here since 2026-12-23: the eval lives in the parallel
+      # `vision-eval` job now, because 145 images of GPU inference under
+      # preemptible scheduling ran ~2h on a bad day and cancelled this job
+      # before Playwright ever started — twice. The MERGE still requires
+      # `vision-eval` green on vision pushes, and prod/stack deploys keep the
+      # INLINE gate in deploy-stack.sh (they never set this flag), so a
+      # regressed model still cannot roll forward anywhere that matters.
+      SKIP_VISION_EVAL: '1'
       STACKS_APP_DB_PASSWORD: ${{ secrets.STACKS_APP_DB_PASSWORD }}
       # ⚖️ PREFERRED BY deploy-stack.sh WHEN SET, so a preview stops sharing
       # production's role credential. Staging and prod are separate Neon
@@ -1357,7 +1428,11 @@ jobs:
         working-directory: apps/core/assets
         run: npm ci
       - name: Install Modal (for vision deploy inside deploy-stack.sh)
-        run: pip install modal==1.5.2
+        # Must match apps/vision/requirements.txt. A 1.5.2 client deploying
+        # images whose baked 1.6.4 runtime produced containers that crash-looped
+        # on `api_pb2 has no attribute 'ImageBuildStep'` and an SDK lookup that
+        # fell back to output-scraping (observed live, 2026-12-23).
+        run: pip install modal==1.6.4
       - name: Generate proto artifacts for Docker builds
         run: |
           python3 scripts/gen_python_proto.py --language rust

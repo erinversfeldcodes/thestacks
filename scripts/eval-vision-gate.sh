@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# The vision eval gate as its OWN deploy: score the branch's vision image
+# against the committed baseline without holding the preview's E2E hostage.
+#
+# ⚖️ Lifted out of deploy-preview (2026-12-23) because the eval is the deploy
+# job's whole wall-clock problem: 145 images of GPU inference under PREEMPTIBLE
+# scheduling ran ~2h on a bad day and cancelled the job before Playwright ever
+# started — twice. Fly/Neon are not touched here; the eval needs only a Modal
+# deploy of the vision image, a Postgres with the migrated schema (the budget
+# check reads `op.ai_spend`), and the committed `vision_baseline.json`.
+#
+# ⛔ THE GATE SEMANTICS ARE UNCHANGED WHERE THEY MATTER. deploy-stack.sh keeps
+# its INLINE eval before the core rolls forward on prod/stack deploys — this
+# script only replaces the PREVIEW path, where the core rolling against an
+# unscored-but-identical image is acceptable because the merge still requires
+# this job green. The verdict wording below is copied from deploy-stack.sh ON
+# PURPOSE (regression vs broken-gate attribution, both REGRESSION spellings,
+# here-string not pipe); if one copy learns something, carry it to the other.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+: "${MODAL_TOKEN_ID:?MODAL_TOKEN_ID is required}"
+: "${MODAL_TOKEN_SECRET:?MODAL_TOKEN_SECRET is required}"
+: "${VISION_HMAC_SECRET:?VISION_HMAC_SECRET is required}"
+: "${DATABASE_URL:?DATABASE_URL is required (the budget check reads op.ai_spend)}"
+
+MODAL_PYTHON="${MODAL_PYTHON:-python3}"
+MODAL_APP="thestacks-vision-evalgate-${EVAL_SUFFIX:?EVAL_SUFFIX is required (run-unique app name)}"
+
+cleanup() {
+    # Scale-to-zero means a leaked app costs nothing, but the app LIST is how a
+    # human audits what is live — stop the gate's app either way. `|| true` so
+    # the trap can never overwrite the script's real exit status.
+    MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}" \
+        "$MODAL_PYTHON" -m modal app stop "${MODAL_APP}" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+echo "==> Deploying vision image for the eval gate (app: ${MODAL_APP})..."
+_modal_deploy_once() {
+    # The SAME lever flags deploy-stack.sh bakes into every deployed stack
+    # (crop + robust barcode): the gate must score the image prod will run,
+    # not the plain baseline the test roster uses.
+    MODAL_APP_NAME="${MODAL_APP}" \
+    VISION_CROP_ENABLED=1 VISION_CROP_MAX=4 VISION_BARCODE_ROBUST=1 \
+    MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}" \
+        "$MODAL_PYTHON" -m modal deploy "${REPO_ROOT}/apps/vision/modal_app.py" 2>&1
+}
+if ! modal_deploy_output="$(_modal_deploy_once)"; then
+    echo "    retry: Modal vision deploy failed once; retrying in 5s..."
+    sleep 5
+    if ! modal_deploy_output="$(_modal_deploy_once)"; then
+        echo "$modal_deploy_output"
+        echo "FAIL eval-gate: Modal vision deploy failed twice" >&2
+        exit 1
+    fi
+fi
+echo "$modal_deploy_output"
+
+VISION_SERVICE_URL="$(MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}" \
+    "$MODAL_PYTHON" -c "
+import modal
+f = modal.Function.from_name('${MODAL_APP}', 'vision_api')
+print(f.web_url)
+" 2>/dev/null || true)"
+if [[ -z "$VISION_SERVICE_URL" || "$VISION_SERVICE_URL" != http* ]]; then
+    VISION_SERVICE_URL="$(python3 -c "
+import re, sys
+text = sys.stdin.read().replace('\n', '')
+cleaned = re.sub(r'[│├└─🔨\s]+', '', text)
+urls = re.findall(r'https://[^\s(]+\.modal\.run', cleaned)
+print(urls[0] if urls else '')
+" <<< "$modal_deploy_output" || true)"
+    [[ -n "$VISION_SERVICE_URL" ]] && echo "    (URL from deploy output — SDK lookup was unavailable)"
+fi
+if [[ -z "$VISION_SERVICE_URL" ]]; then
+    echo "FAIL eval-gate: could not determine the vision app URL" >&2
+    exit 1
+fi
+echo "    VISION_SERVICE_URL: ${VISION_SERVICE_URL}"
+
+echo "==> Warming the vision app (first GPU hit loads the model)..."
+warm_ok=0
+for _ in $(seq 1 30); do
+    if curl -sf -m 30 -o /dev/null "${VISION_SERVICE_URL}/health"; then warm_ok=1; break; fi
+    sleep 10
+done
+[[ "$warm_ok" -eq 1 ]] || { echo "FAIL eval-gate: /health never came up" >&2; exit 1; }
+
+echo "==> Scoring the deployed vision model against the labelled corpus..."
+EVAL_RC=0
+EVAL_OUT="$(cd "$REPO_ROOT" && \
+        env MIX_ENV=dev \
+        DATABASE_URL="${DATABASE_URL}" \
+        VISION_SERVICE_URL="${VISION_SERVICE_URL}" \
+        VISION_HMAC_SECRET="${VISION_HMAC_SECRET}" \
+        EVAL_VISION_REQUIRED=1 \
+        EVAL_VISION_CONCURRENCY="${EVAL_VISION_CONCURRENCY:-6}" \
+        mix eval.vision 2>&1)" || EVAL_RC=$?
+printf '%s\n' "$EVAL_OUT"
+if [[ "$EVAL_RC" -ne 0 ]]; then
+    # Copied verdict attribution (see header): a regression and an eval that
+    # never ran are DIFFERENT failures; here-string, both spellings, uppercase.
+    if grep -qE "REGRESSION|REGRESSED" <<< "$EVAL_OUT"; then
+        echo "FAIL eval-gate: vision model regressed against its recorded baseline" >&2
+    else
+        echo "FAIL eval-gate: the vision eval COULD NOT RUN (exit $EVAL_RC) — a broken gate, not a scored regression" >&2
+    fi
+    exit "$EVAL_RC"
+fi
+echo "PASS eval-gate: no stratum regressed against the recorded baseline"
