@@ -327,6 +327,20 @@ _COMPARE_PROMPT = (
 )
 
 
+_BACKTEXT_PROMPT = (
+    "This is a photo of a book, often its BACK cover. Transcribe what is actually "
+    "visible:\n"
+    '1. "raw_text": the visible text, as accurately as you can read it - especially the '
+    "synopsis/blurb paragraph, plus any title, author, or credits lines. Transcribe only "
+    "text you can see; never invent or complete sentences.\n"
+    '2. "isbn_text": the ISBN printed as text near the barcode (the human-readable digit '
+    "line), transcribed digit by digit exactly as printed; null if none is legible. "
+    "Do NOT guess, reconstruct, or complete digits you cannot clearly see.\n"
+    "Respond with ONLY valid JSON, no explanation, no code fences:\n"
+    '{"raw_text": "...", "isbn_text": null}'
+)
+
+
 _DETECT_PROMPT = (
     "This image shows MULTIPLE books (a stack, pile, shelf, or collage of covers "
     "or spines). Locate EACH distinct book. For every book, give a bounding box as "
@@ -718,6 +732,15 @@ class VisionModel:
         # response said 7B while this container ran the 4B, and a recorded
         # eval baseline inherited the lie. The loader's name is the truth.
         return {"classify": classify_parsed, "extract": extract_parsed, "model": MODEL_NAME}
+
+    @modal.method()
+    def read_back_text(self, image_b64: str) -> dict[str, Any]:
+        """Back-cover rescue (EXPERIMENTAL, probe-driven only): transcribe the visible
+        text and the printed ISBN line. A separate ask, deliberately NOT part of the
+        extract prompt - the 2026-11-13 global-prompt attempt collapsed clear_cover and
+        copied an example ISBN onto unrelated books; this fires only on an empty extract
+        and carries no example ISBN at all."""
+        return self._infer(image_b64, _BACKTEXT_PROMPT, max_new_tokens=512)
 
     @modal.method()
     def compare_covers(self, photo_b64: str, cover_b64: str) -> dict[str, Any]:
