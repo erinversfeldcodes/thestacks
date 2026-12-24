@@ -147,6 +147,26 @@ defmodule Stacks.AI.MockClient do
     {:ok, %{"text" => text, "char_count" => String.length(text)}}
   end
 
+  # Cover-SELECT tests need PER-COVER answers from one static roster entry, so
+  # the default compare reads its verdict out of the cover bytes themselves:
+  # a cover decoding to "SAME..." is the photo's book, "DIFF..." is not.
+  # Anything else keeps the old malformed-reply default (callers fail open),
+  # and an explicit put_response("compare", ...) still overrides all of this.
+  defp default_response("compare", payload) do
+    cover = Map.get(payload, :cover) || Map.get(payload, "cover") || ""
+
+    case Base.decode64(cover) do
+      {:ok, "SAME" <> _} ->
+        {:ok, %{"same_book" => true, "confidence" => 0.9, "reason" => "mock"}}
+
+      {:ok, "DIFF" <> _} ->
+        {:ok, %{"same_book" => false, "confidence" => 0.9, "reason" => "mock"}}
+
+      _ ->
+        {:ok, %{}}
+    end
+  end
+
   defp default_response(_endpoint, _payload), do: {:ok, %{}}
 
   defp payload_isbn(payload) when is_map(payload) do

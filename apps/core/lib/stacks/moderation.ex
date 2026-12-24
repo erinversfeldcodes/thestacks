@@ -298,6 +298,39 @@ defmodule Stacks.Moderation do
     end
   end
 
+  # One photo must not store two editions of one WORK because the model read
+  # the same cover twice with a one-letter wobble ("Klara"/"Clara" and the Sun,
+  # both Ishiguro, resolved to two different editions and both stored). Merge
+  # requires BOTH a near-identical title AND agreeing authors — Batuman's and
+  # Dostoevsky's The Idiot share a title and must never merge. The higher
+  # confidence reading survives.
+  defp merge_near_duplicate_candidates(candidates) do
+    Enum.reduce(candidates, [], fn candidate, kept ->
+      case Enum.split_with(kept, &near_duplicate?(&1, candidate)) do
+        {[], _} -> [candidate | kept]
+        {[twin], rest} -> [higher_confidence(twin, candidate) | rest]
+        {twins, rest} -> [Enum.reduce(twins, candidate, &higher_confidence/2) | rest]
+      end
+    end)
+    |> Enum.reverse()
+  end
+
+  defp near_duplicate?(a, b) do
+    with ta when is_binary(ta) <- normalise_nullish_text(a["title"]),
+         tb when is_binary(tb) <- normalise_nullish_text(b["title"]),
+         aa when is_binary(aa) <- normalise_author(a["author"]),
+         ab when is_binary(ab) <- normalise_author(b["author"]) do
+      String.jaro_distance(String.downcase(ta), String.downcase(tb)) >= 0.92 and
+        String.jaro_distance(String.downcase(aa), String.downcase(ab)) >= 0.9
+    else
+      _ -> false
+    end
+  end
+
+  defp higher_confidence(a, b) do
+    if (candidate_confidence(a) || 0) >= (candidate_confidence(b) || 0), do: a, else: b
+  end
+
   @rescue_source "backtext_rescue"
 
   # BACK-COVER RESCUE (`BACKTEXT_RESCUE`, default OFF). The hostile_title
@@ -478,9 +511,13 @@ defmodule Stacks.Moderation do
     expanded =
       candidates
       |> expand_compound_candidates()
+      |> merge_near_duplicate_candidates()
       |> drop_excluded_isbn_candidates(excluded_isbns)
 
     concurrency = max(length(expanded), 1)
+    # Cover-SELECT reads this: "one photo, one book" is the only shape where
+    # comparing the photo to a candidate's cover is a well-posed question.
+    context = Map.put(context, :candidate_count, length(expanded))
 
     outcomes =
       expanded
@@ -602,7 +639,7 @@ defmodule Stacks.Moderation do
   # never a reject — an infra fault must not cost a reader a real identification.
   # Barcode-resolved candidates (self-verifying ISBN) skip it entirely.
   defp store_if_corroborated(candidate, isbn, metadata, idx, context) do
-    case corroborate_cover(candidate, isbn, metadata, context) do
+    case cover_verdict(candidate, isbn, metadata, idx, context) do
       {:reject, reason} ->
         Logger.info(
           "Moderation: candidate #{idx} ISBN #{isbn} rejected by cover corroboration (#{reason})"
@@ -610,45 +647,133 @@ defmodule Stacks.Moderation do
 
         {:rejected, isbn, reason}
 
-      :ok ->
-        case store_book(isbn, metadata, context) do
+      {:store, store_isbn, store_metadata} ->
+        if store_isbn != isbn do
+          Logger.info(
+            "Moderation: candidate #{idx} cover-selected #{store_isbn} over ranked winner #{isbn}"
+          )
+        end
+
+        case store_book(store_isbn, store_metadata, context) do
           {:ok, book} ->
-            {:resolved, isbn, book}
+            {:resolved, store_isbn, book}
 
           {:error, reason} ->
             Logger.warning(
-              "Moderation: candidate #{idx} ISBN #{isbn} failed to store: #{inspect(reason)}"
+              "Moderation: candidate #{idx} ISBN #{store_isbn} failed to store: #{inspect(reason)}"
             )
 
-            {:rejected, isbn, store_failure_reason(reason)}
+            {:rejected, store_isbn, store_failure_reason(reason)}
         end
     end
   end
 
-  defp corroborate_cover(candidate, isbn, metadata, context) do
+  defp cover_verdict(candidate, isbn, metadata, idx, context) do
     cond do
       context[:image_b64] in [nil, ""] ->
-        :ok
+        {:store, isbn, metadata}
 
       # A rescue candidate is a TRANSCRIPTION CLAIM with no barcode behind it:
       # it corroborates whenever a photo exists, independent of the
       # corroboration flag, or the rescue would trust its own guesses.
       rescue_candidate?(candidate) ->
-        corroborate_against(cover_url_for(isbn, metadata), context[:image_b64])
+        case compare_photo_result(isbn, metadata, context) do
+          :different -> {:reject, :cover_mismatch}
+          _ -> {:store, isbn, metadata}
+        end
 
       not cover_corroboration_enabled?() ->
-        :ok
+        {:store, isbn, metadata}
 
       candidate_isbn(candidate) != nil ->
-        :ok
+        {:store, isbn, metadata}
 
       true ->
-        corroborate_against(cover_url_for(isbn, metadata), context[:image_b64])
+        corroborated_verdict(candidate, isbn, metadata, idx, context)
     end
   end
 
-  defp corroborate_against(nil, _photo_b64), do: :ok
-  defp corroborate_against(url, photo_b64), do: compare_photo_to_cover(photo_b64, url)
+  defp corroborated_verdict(candidate, isbn, metadata, idx, context) do
+    case compare_photo_result(isbn, metadata, context) do
+      :same ->
+        {:store, isbn, metadata}
+
+      # Fail open on infra faults, exactly as corroboration always has.
+      :error ->
+        {:store, isbn, metadata}
+
+      :no_cover ->
+        select_alternative(candidate, idx, context, [isbn], {:store, isbn, metadata})
+
+      :different ->
+        select_alternative(candidate, idx, context, [isbn], {:reject, :cover_mismatch})
+    end
+  end
+
+  # COVER-SELECT (`COVER_SELECT`, default OFF): when the photo shows exactly ONE
+  # book and the title-search winner cannot be cover-confirmed, ask the search
+  # for its next candidates (the existing excluded-ISBN mechanism) and prefer
+  # the first one whose cover the VLM confirms against the photo. A positive
+  # confirmation may OVERRIDE the ranking — the measured case reads "Flyboys"
+  # off a mirrored cover but hallucinates an author that positively matches a
+  # COVERLESS stranger ("Farm Boy to Flyboy"), which the fail-open then keeps;
+  # only the cover can arbitrate. Exhausting the alternates falls back to the
+  # verdict corroboration alone would have given, so with the flag OFF, or on
+  # multi-book images, behaviour is identical to corroboration.
+  defp select_alternative(candidate, idx, context, seen, fallback) do
+    if cover_select_enabled?() and Map.get(context, :candidate_count) == 1 do
+      case try_alternates(candidate, idx, context, seen, fallback, 2) do
+        ^fallback -> author_stripped_attempt(candidate, idx, context, seen, fallback)
+        selected -> selected
+      end
+    else
+      fallback
+    end
+  end
+
+  # The measured failure needing this: the model reads the TITLE correctly off
+  # a mirrored cover but HALLUCINATES the author, and the hallucinated name
+  # steers every ranked candidate toward strangers (it positively matched
+  # "Farm Boy to Flyboy — Darrel F. Smith", and the real Flyboys never
+  # surfaced in winner + 2 alternates). One retry with the suspect author
+  # STRIPPED lets the title speak alone — and it may only ever store a
+  # COVER-CONFIRMED book, so a non-book photo still ends in the fallback.
+  defp author_stripped_attempt(candidate, idx, context, seen, fallback) do
+    stripped = candidate |> Map.put("author", nil) |> Map.delete("potential_isbns")
+
+    if is_binary(normalise_author(candidate["author"])) do
+      # The stripped walk gets its own small budget: the first title-only hit
+      # was the right WORK's coverless audio edition, one seat ahead of the
+      # confirmable print edition.
+      case try_alternates(stripped, idx, context, seen, :__no_confirmed_edition__, 3) do
+        :__no_confirmed_edition__ -> fallback
+        selected -> selected
+      end
+    else
+      fallback
+    end
+  end
+
+  defp try_alternates(_candidate, _idx, _context, _seen, fallback, 0), do: fallback
+
+  defp try_alternates(candidate, idx, context, seen, fallback, budget) do
+    ctx = Map.update(context, :excluded_isbns, seen, &(seen ++ &1))
+
+    case resolve_candidate(Map.delete(candidate, "potential_isbns"), idx, ctx) do
+      {:ok, alt_isbn, alt_meta} ->
+        case compare_photo_result(alt_isbn, alt_meta, context) do
+          :same -> {:store, alt_isbn, alt_meta}
+          _ -> try_alternates(candidate, idx, context, [alt_isbn | seen], fallback, budget - 1)
+        end
+
+      _ ->
+        fallback
+    end
+  end
+
+  defp cover_select_enabled? do
+    Application.get_env(:core, :cover_select, System.get_env("COVER_SELECT") == "1")
+  end
 
   # The cover to corroborate against: the resolver's own `cover_image_url` when it
   # carried one, else a by-ISBN resolve of the resolved ISBN. The objects
@@ -671,17 +796,24 @@ defmodule Stacks.Moderation do
   defp present(v) when is_binary(v) and v != "", do: v
   defp present(_), do: nil
 
-  defp compare_photo_to_cover(photo_b64, cover_url) do
-    with {:ok, cover_b64} <- fetch_cover_b64(cover_url),
-         {:ok, same_book?} <- AIClient.compare_covers(photo_b64, cover_b64) do
-      if same_book?, do: :ok, else: {:reject, :cover_mismatch}
-    else
-      _ -> :ok
+  defp compare_photo_result(isbn, metadata, context) do
+    case cover_url_for(isbn, metadata) do
+      nil -> :no_cover
+      url -> compare_photo_to_url(url, context)
     end
   rescue
-    # Defence-in-depth: a corroboration fault must NEVER crash the hard gate or
-    # reject a real book. Any raise fails open.
-    _ -> :ok
+    # Defence-in-depth: a cover fault must NEVER crash the hard gate or reject
+    # a real book. Any raise reads as an infra error, which fails open.
+    _ -> :error
+  end
+
+  defp compare_photo_to_url(url, context) do
+    with {:ok, cover_b64} <- fetch_cover_b64(url),
+         {:ok, same_book?} <- AIClient.compare_covers(context[:image_b64], cover_b64) do
+      if same_book?, do: :same, else: :different
+    else
+      _ -> :error
+    end
   end
 
   defp fetch_cover_b64(url), do: cover_fetcher().fetch_b64(url)
@@ -825,8 +957,65 @@ defmodule Stacks.Moderation do
     )
 
     case title_fallback(title, author, raw_text, excluded_isbns, excluded_descriptors) do
-      {:ok, isbn, metadata} -> {:ok, isbn, metadata}
-      error -> error
+      {:ok, isbn, metadata} ->
+        maybe_surname_retry(
+          {title, author, raw_text, excluded_isbns, excluded_descriptors},
+          isbn,
+          metadata
+        )
+
+      error ->
+        error
+    end
+  end
+
+  # A full author string the CATALOGUE cannot match silently degrades the
+  # search to title-only, where generic titles are flooded by the famous
+  # homonym: "The Idiot" read with author "Eliot B. Batuman" came back as
+  # Dostoevsky's "Idioten" because Open Library's author filter had zero rows
+  # for the full string and Elif Batuman's book never entered the ranking.
+  # When the winner's author shares NO token with the one the cover read,
+  # retry ONCE with the surname alone — and prefer that winner only when it
+  # actually carries the surname, so a true no-match keeps today's result.
+  defp maybe_surname_retry({title, author, raw_text, excluded, descriptors}, isbn, metadata) do
+    with a when is_binary(a) <- author,
+         false <- authors_share_token?(a, resolved_author(metadata)),
+         surname when is_binary(surname) and surname != a <- author_surname(a),
+         {:ok, isbn2, meta2} <- title_fallback(title, surname, raw_text, excluded, descriptors),
+         true <- authors_share_token?(surname, resolved_author(meta2)) do
+      Logger.info(
+        "Moderation: surname retry preferred #{isbn2} (#{inspect(resolved_author(meta2))}) " <>
+          "over #{isbn} (#{inspect(resolved_author(metadata))}) for author #{inspect(a)}"
+      )
+
+      {:ok, isbn2, meta2}
+    else
+      _ -> {:ok, isbn, metadata}
+    end
+  end
+
+  defp resolved_author(metadata) when is_map(metadata),
+    do: metadata[:author] || metadata["author"]
+
+  defp authors_share_token?(a, b) when is_binary(a) and is_binary(b) do
+    ta = author_tokens(a)
+    tb = author_tokens(b)
+    ta != [] and tb != [] and not MapSet.disjoint?(MapSet.new(ta), MapSet.new(tb))
+  end
+
+  defp authors_share_token?(_, _), do: false
+
+  defp author_tokens(name) do
+    name
+    |> String.downcase()
+    |> String.split(~r/[^a-z]+/, trim: true)
+    |> Enum.filter(&(String.length(&1) >= 3))
+  end
+
+  defp author_surname(author) do
+    case author_tokens(author) do
+      [] -> nil
+      tokens -> List.last(tokens)
     end
   end
 

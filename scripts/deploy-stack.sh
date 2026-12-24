@@ -1275,6 +1275,7 @@ fly secrets set \
     ${EMAIL_FROM:+EMAIL_FROM="${EMAIL_FROM}"} \
     COVER_CORROBORATION="1" \
     BACKTEXT_RESCUE="1" \
+    COVER_SELECT="1" \
     --app "${CORE_APP}" --stage
 
 if [[ "$PROD_MODE" -eq 1 ]]; then

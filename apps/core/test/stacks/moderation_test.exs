@@ -780,6 +780,254 @@ defmodule Stacks.ModerationTest do
     end
   end
 
+  describe "run_pipeline/1 — cover selection (flag-gated over corroboration)" do
+    # The gating line `candidate_count == 1` is structural (multi-book photos
+    # keep pure corroboration semantics); these tests pin the four verdicts of
+    # the single-candidate shape. Covers answer through the byte markers the
+    # compare mock reads: a cover decoding to "SAME…" confirms, "DIFF…" denies.
+    setup do
+      Application.put_env(:core, :cover_corroboration, true)
+      Application.put_env(:core, :cover_select, true)
+
+      on_exit(fn ->
+        Application.delete_env(:core, :cover_corroboration)
+        Application.delete_env(:core, :cover_select)
+        Application.delete_env(:core, :mock_cover_fetch)
+      end)
+
+      Application.put_env(:core, :mock_cover_fetch, %{
+        "111-L" => {:ok, Base.encode64("DIFF-winner-cover")},
+        "222-L" => {:ok, Base.encode64("SAME-alternate-cover")}
+      })
+
+      :ok
+    end
+
+    test "a denied winner is replaced by the first cover-confirmed alternate" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [select_doc("9780743273565", 111), select_doc("9780385333481", 222)]}}
+      )
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780385333481"
+      end)
+    end
+
+    test "a denied winner with no confirmable alternate is rejected, as corroboration alone would" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [select_doc("9780743273565", 111)]}}
+      )
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "a coverless winner yields to a cover-confirmed alternate" do
+      MockHttpClient.put_response("googleapis.com", {:ok, %{"items" => []}})
+
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [select_doc("9780743273565", nil), select_doc("9780385333481", 222)]}}
+      )
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780385333481"
+      end)
+    end
+
+    test "a coverless winner with no alternates keeps today's fail-open store" do
+      MockHttpClient.put_response("googleapis.com", {:ok, %{"items" => []}})
+
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [select_doc("9780743273565", nil)]}}
+      )
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780743273565"
+      end)
+    end
+  end
+
+  describe "run_pipeline/1 — cover selection, author-stripped walk" do
+    setup do
+      Application.put_env(:core, :cover_corroboration, true)
+      Application.put_env(:core, :cover_select, true)
+
+      on_exit(fn ->
+        Application.delete_env(:core, :cover_corroboration)
+        Application.delete_env(:core, :cover_select)
+        Application.delete_env(:core, :mock_cover_fetch)
+      end)
+
+      Application.put_env(:core, :mock_cover_fetch, %{
+        "111-L" => {:ok, Base.encode64("DIFF-author-steered-winner")},
+        "333-L" => {:ok, Base.encode64("SAME-title-only-print-edition")}
+      })
+
+      :ok
+    end
+
+    test "a hallucinated author that denies every ranked candidate is stripped, and the title-only hit must still cover-confirm" do
+      # The measured Flyboys shape: the author-weighted search only ever
+      # surfaces one (denied) candidate; the SAME search without the author
+      # finds the real work, whose cover confirms.
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok,
+         %{
+           "docs" => [
+             select_doc("9780743273565", 111),
+             stripped_doc("9780385333481", 333)
+           ]
+         }}
+      )
+
+      with_vision(authored_candidate(), fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780385333481"
+      end)
+    end
+
+    test "a candidate without an author gets no stripped retry: denial stays a rejection" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [select_doc("9780743273565", 111)]}}
+      )
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+  end
+
+  describe "run_pipeline/1 — near-duplicate candidate merge" do
+    test "a one-letter title wobble of the same author resolves once, not twice" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [work_doc("Klara and the Sun", "Kazuo Ishiguro", "9780743273565")]}}
+      )
+
+      wobble =
+        book_response(
+          [
+            book_candidate(title: "Klara and the Sun", author: "Kazuo Ishiguro", confidence: 0.9),
+            book_candidate(title: "Clara and the Sun", author: "Kazuo Ishiguro", confidence: 0.8)
+          ],
+          confidence: 0.95
+        )
+
+      with_vision(wobble, fn ->
+        assert {:ok, %{resolved: books}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert length(books) == 1
+      end)
+    end
+
+    test "a shared title with DIFFERENT authors is two candidates, never merged" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok,
+         %{
+           "docs" => [
+             work_doc("The Idiot", "Elif Batuman", "9780743273565"),
+             work_doc("The Idiot", "Fyodor Dostoevsky", "9780385333481")
+           ]
+         }}
+      )
+
+      two_idiots =
+        book_response(
+          [
+            book_candidate(title: "The Idiot", author: "Elif Batuman", confidence: 0.9),
+            book_candidate(title: "The Idiot", author: "Fyodor Dostoevsky", confidence: 0.9)
+          ],
+          confidence: 0.95
+        )
+
+      with_vision(two_idiots, fn ->
+        assert {:ok, %{resolved: books}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert length(books) == 2
+      end)
+    end
+  end
+
+  describe "run_pipeline/1 — surname retry on an unmatchable author" do
+    test "a full author the catalogue cannot match retries as surname and prefers the shared-surname winner" do
+      # Full-string query ("Eliot B. Batuman") returns only the famous homonym;
+      # the surname-only query surfaces the right author. URL-substring
+      # patterns simulate the catalogue's server-side author filter; the later
+      # registration wins where both match.
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [work_doc("Idioten", "Fyodor Dostoevsky", "9780743273565")]}}
+      )
+
+      MockHttpClient.put_response(
+        "author=Batuman",
+        {:ok, %{"docs" => [work_doc("The Idiot", "Elif Batuman", "9780385333481")]}}
+      )
+
+      reader =
+        book_response(
+          [book_candidate(title: "The Idiot", author: "Eliot B. Batuman", confidence: 0.9)],
+          confidence: 0.95
+        )
+
+      with_vision(reader, fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780385333481"
+      end)
+    end
+
+    test "an author the winner already shares a token with never retries" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [work_doc("The Kite Runner", "Khaled Hosseini", "9780743273565")]}}
+      )
+
+      reader =
+        book_response(
+          [book_candidate(title: "The Kite Runner", author: "Khaled Hosseini", confidence: 0.9)],
+          confidence: 0.95
+        )
+
+      with_vision(reader, fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780743273565"
+      end)
+    end
+  end
+
   @gatsby "9780743273565"
 
   defp local_ocr,
@@ -799,6 +1047,46 @@ defmodule Stacks.ModerationTest do
       )
 
   defp compound_title, do: books_with_isbns([@gatsby, "9780385333481"])
+
+  defp work_doc(title, author, isbn) do
+    %{
+      "isbn" => [isbn],
+      "title" => title,
+      "author_name" => [author],
+      "subject" => ["fiction"],
+      "first_publish_year" => 2020
+    }
+  end
+
+  defp authored_candidate,
+    do:
+      book_response(
+        [book_candidate(title: "Propolis", author: "Hallucinated Q. Author", confidence: 0.9)],
+        confidence: 0.95
+      )
+
+  defp stripped_doc(isbn, cover_i) do
+    %{
+      "isbn" => [isbn],
+      "title" => "Propolis",
+      "author_name" => ["Somebody Else Entirely"],
+      "subject" => ["beekeeping"],
+      "first_publish_year" => 2021,
+      "cover_i" => cover_i
+    }
+  end
+
+  defp select_doc(isbn, cover_i) do
+    base = %{
+      "isbn" => [isbn],
+      "title" => "Propolis",
+      "author_name" => ["A. Beekeeper"],
+      "subject" => ["beekeeping"],
+      "first_publish_year" => 2019
+    }
+
+    if cover_i, do: Map.put(base, "cover_i", cover_i), else: base
+  end
 
   defp empty_extract, do: book_response([])
 

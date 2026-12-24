@@ -9,6 +9,18 @@ defmodule Stacks.Books.MockCoverFetcher do
   """
 
   @spec fetch_b64(String.t()) :: {:ok, String.t()} | {:error, term()}
-  def fetch_b64(_url),
-    do: Application.get_env(:core, :mock_cover_fetch, {:error, :cover_fetch_disabled_in_test})
+  def fetch_b64(url) do
+    case Application.get_env(:core, :mock_cover_fetch, {:error, :cover_fetch_disabled_in_test}) do
+      # A map keys responses by URL substring, so cover-SELECT tests can give
+      # the ranked winner and its alternates DIFFERENT covers.
+      %{} = by_pattern -> matching_response(by_pattern, url)
+      response -> response
+    end
+  end
+
+  defp matching_response(by_pattern, url) do
+    Enum.find_value(by_pattern, {:error, :cover_fetch_disabled_in_test}, fn {pattern, resp} ->
+      if String.contains?(url, pattern), do: resp
+    end)
+  end
 end
