@@ -32,8 +32,11 @@ cleanup() {
     # Scale-to-zero means a leaked app costs nothing, but the app LIST is how a
     # human audits what is live — stop the gate's app either way. `|| true` so
     # the trap can never overwrite the script's real exit status.
+    # --yes: without a TTY `modal app stop` PROMPTS and aborts, and the
+    # `|| true` here swallowed that abort — which is how two evalgate apps
+    # outlived their runs before anyone noticed.
     MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}" \
-        "$MODAL_PYTHON" -m modal app stop "${MODAL_APP}" >/dev/null 2>&1 || true
+        "$MODAL_PYTHON" -m modal app stop --yes "${MODAL_APP}" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
