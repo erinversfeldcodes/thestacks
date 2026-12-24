@@ -982,7 +982,13 @@ defmodule Stacks.Moderation do
          false <- authors_share_token?(a, resolved_author(metadata)),
          surname when is_binary(surname) and surname != a <- author_surname(a),
          {:ok, isbn2, meta2} <- title_fallback(title, surname, raw_text, excluded, descriptors),
-         true <- authors_share_token?(surname, resolved_author(meta2)) do
+         true <- authors_share_token?(surname, resolved_author(meta2)),
+         # ⛔ The retry winner must ALSO agree on the TITLE. The author-only
+         # search rides the scorer's author-match waiver past the title floor,
+         # so without this line a surname-sharing DIFFERENT work replaces a
+         # right-work winner — observed live: "The Idiot — Elif Batuman"
+         # retried into her "Either/Or" on the preview, three runs straight.
+         true <- titles_agree?(title, resolved_title(meta2)) do
       Logger.info(
         "Moderation: surname retry preferred #{isbn2} (#{inspect(resolved_author(meta2))}) " <>
           "over #{isbn} (#{inspect(resolved_author(metadata))}) for author #{inspect(a)}"
@@ -996,6 +1002,9 @@ defmodule Stacks.Moderation do
 
   defp resolved_author(metadata) when is_map(metadata),
     do: metadata[:author] || metadata["author"]
+
+  defp resolved_title(metadata) when is_map(metadata),
+    do: metadata[:title] || metadata["title"]
 
   defp authors_share_token?(a, b) when is_binary(a) and is_binary(b) do
     ta = author_tokens(a)

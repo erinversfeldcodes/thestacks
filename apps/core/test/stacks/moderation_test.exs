@@ -1006,6 +1006,35 @@ defmodule Stacks.ModerationTest do
       end)
     end
 
+    test "a surname retry that lands on the author's DIFFERENT work keeps the original winner" do
+      # The author-only search rides the scorer's author-match waiver past the
+      # title floor, so its winner can be a surname-sharing different work
+      # (live: "The Idiot — Elif Batuman" retried into her "Either/Or").
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [work_doc("The Idiot", "Fyodor Dostoevsky", "9780743273565")]}}
+      )
+
+      MockHttpClient.put_response(
+        "author=Batuman",
+        {:ok, %{"docs" => [work_doc("Either/Or", "Elif Batuman", "9780385333481")]}}
+      )
+
+      reader =
+        book_response(
+          [book_candidate(title: "The Idiot", author: "Eliot B. Batuman", confidence: 0.9)],
+          confidence: 0.95
+        )
+
+      with_vision(reader, fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780743273565"
+      end)
+    end
+
     test "an author the winner already shares a token with never retries" do
       MockHttpClient.put_response(
         "openlibrary.org/search.json",
