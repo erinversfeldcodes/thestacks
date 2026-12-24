@@ -91,6 +91,23 @@ for _ in $(seq 1 30); do
 done
 [[ "$warm_ok" -eq 1 ]] || { echo "FAIL eval-gate: /health never came up" >&2; exit 1; }
 
+echo "==> Warming the GPU (one real inference loads the model BEFORE the concurrent batch)..."
+# /health only proves the FRONT DOOR; the first /analyze still pays the model
+# load, and under EVAL_VISION_CONCURRENCY=6 the whole first wave paid it at
+# once — 3 of 145 calls timed out as "transport" and the eval rightly refused
+# to grade a partial run (2026-12-24, run 51579398689). One warm inference,
+# result irrelevant, failure non-fatal: it is a heater, not a gate.
+warm_ts="$(date +%s)"
+warm_sig="$(printf '%s' "${warm_ts}.POST./analyze" | openssl dgst -sha256 -hmac "${VISION_HMAC_SECRET}" -hex | awk '{print $NF}')"
+warm_image="$(base64 < "${REPO_ROOT}/images/screenshot_image_reversed.jpg" | tr -d '\n')"
+printf '{"image":"%s"}' "$warm_image" > /tmp/eval-gate-warm.json
+curl -sf -m 420 -X POST "${VISION_SERVICE_URL}/analyze" \
+    -H "Content-Type: application/json" \
+    -H "X-Internal-Token: ${warm_ts}.${warm_sig}" \
+    --data @/tmp/eval-gate-warm.json -o /dev/null \
+    && echo "    GPU warm." || echo "    (warmup call did not complete — continuing; the eval will absorb the cold start)"
+rm -f /tmp/eval-gate-warm.json
+
 echo "==> Scoring the deployed vision model against the labelled corpus..."
 EVAL_RC=0
 EVAL_OUT="$(cd "$REPO_ROOT" && \
