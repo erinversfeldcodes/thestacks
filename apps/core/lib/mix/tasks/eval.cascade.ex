@@ -94,6 +94,11 @@ defmodule Mix.Tasks.Eval.Cascade do
   defp point_roster_at_reality do
     Application.put_env(:core, :vision_client, Stacks.AI.Client)
     Application.put_env(:core, :isbn_http_client, Stacks.Books.HttpClient)
+    # The cover gates fetch candidate covers through this seam; the test roster
+    # pins it to a fail-closed mock, which silently ran corroboration as a
+    # NO-OP in every cascade between the seam landing and this line (compares
+    # read :error and failed open). A live cascade must fetch real covers.
+    Application.put_env(:core, :cover_fetcher, Stacks.Books.CoverFetcher)
     # The cascade order under test is the PRODUCTION order.
     Application.put_env(:core, :cpu_first_identification, true)
 
