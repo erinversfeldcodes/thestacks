@@ -1245,6 +1245,9 @@ jobs:
       MIX_ENV: dev
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/stacks_dev
       CLOAK_KEY: ${{ secrets.CLOAK_KEY }}
+      # runtime.exs raises for this at ANY app boot (line 19), including
+      # `mix ecto.migrate` — not just the eval step that signs requests with it.
+      VISION_HMAC_SECRET: ${{ secrets.VISION_HMAC_SECRET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
