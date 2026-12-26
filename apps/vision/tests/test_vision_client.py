@@ -132,3 +132,130 @@ async def test_extract_non_dict_returns_safe_default(client: VisionClient) -> No
     with patch.object(client, "_modal_cls", cls_mock):
         result = await client.extract([_VALID_IMAGE])
     assert result == {"books": []}
+
+
+def _make_method_mock(
+    name: str,
+    *,
+    return_value: object = None,
+    side_effect: BaseException | None = None,
+) -> MagicMock:
+    """Mock modal.Cls whose named method's .remote.aio() behaves as given."""
+    aio_mock = AsyncMock(return_value=return_value, side_effect=side_effect)
+    method_mock = MagicMock()
+    method_mock.remote.aio = aio_mock
+    instance_mock = MagicMock()
+    setattr(instance_mock, name, method_mock)
+    cls_mock = MagicMock(return_value=instance_mock)
+    return cls_mock
+
+
+async def test_compare_covers_returns_dict(client: VisionClient) -> None:
+    cls_mock = _make_method_mock(
+        "compare_covers", return_value={"same_book": False, "confidence": 0.8}
+    )
+    with patch.object(client, "_modal_cls", cls_mock):
+        result = await client.compare_covers(_VALID_IMAGE, _VALID_IMAGE)
+    assert result["same_book"] is False
+
+
+async def test_compare_covers_non_dict_falls_back(client: VisionClient) -> None:
+    cls_mock = _make_method_mock("compare_covers", return_value="garbage")
+    with patch.object(client, "_modal_cls", cls_mock):
+        result = await client.compare_covers(_VALID_IMAGE, _VALID_IMAGE)
+    assert result == {"same_book": False, "confidence": 0.0}
+
+
+async def test_compare_covers_timeout_returns_504(client: VisionClient) -> None:
+    cls_mock = _make_method_mock("compare_covers", side_effect=TimeoutError())
+    with (
+        patch.object(client, "_modal_cls", cls_mock),
+        pytest.raises(HTTPException) as exc_info,
+    ):
+        await client.compare_covers(_VALID_IMAGE, _VALID_IMAGE)
+    assert exc_info.value.status_code == 504
+
+
+async def test_compare_covers_failure_returns_502(client: VisionClient) -> None:
+    cls_mock = _make_method_mock("compare_covers", side_effect=RuntimeError("boom"))
+    with (
+        patch.object(client, "_modal_cls", cls_mock),
+        pytest.raises(HTTPException) as exc_info,
+    ):
+        await client.compare_covers(_VALID_IMAGE, _VALID_IMAGE)
+    assert exc_info.value.status_code == 502
+
+
+async def test_read_back_text_returns_dict(client: VisionClient) -> None:
+    cls_mock = _make_method_mock(
+        "read_back_text", return_value={"raw_text": "blurb", "isbn_text": "978"}
+    )
+    with patch.object(client, "_modal_cls", cls_mock):
+        result = await client.read_back_text(_VALID_IMAGE)
+    assert result["raw_text"] == "blurb"
+
+
+async def test_read_back_text_non_dict_falls_back(client: VisionClient) -> None:
+    cls_mock = _make_method_mock("read_back_text", return_value=None)
+    with patch.object(client, "_modal_cls", cls_mock):
+        result = await client.read_back_text(_VALID_IMAGE)
+    assert result == {}
+
+
+async def test_read_back_text_timeout_returns_504(client: VisionClient) -> None:
+    cls_mock = _make_method_mock("read_back_text", side_effect=TimeoutError())
+    with (
+        patch.object(client, "_modal_cls", cls_mock),
+        pytest.raises(HTTPException) as exc_info,
+    ):
+        await client.read_back_text(_VALID_IMAGE)
+    assert exc_info.value.status_code == 504
+
+
+async def test_read_back_text_failure_returns_502(client: VisionClient) -> None:
+    cls_mock = _make_method_mock("read_back_text", side_effect=RuntimeError("boom"))
+    with (
+        patch.object(client, "_modal_cls", cls_mock),
+        pytest.raises(HTTPException) as exc_info,
+    ):
+        await client.read_back_text(_VALID_IMAGE)
+    assert exc_info.value.status_code == 502
+
+
+async def test_analyze_returns_dict(client: VisionClient) -> None:
+    cls_mock = _make_method_mock(
+        "analyze", return_value={"classify": {"classification": "book"}, "extract": {"books": []}}
+    )
+    with patch.object(client, "_modal_cls", cls_mock):
+        result = await client.analyze(_VALID_IMAGE, excluded_books=None)
+    assert result["classify"] == {"classification": "book"}
+
+
+async def test_analyze_non_dict_falls_back_to_ambiguous(client: VisionClient) -> None:
+    cls_mock = _make_method_mock("analyze", return_value=[1, 2])
+    with patch.object(client, "_modal_cls", cls_mock):
+        result = await client.analyze(_VALID_IMAGE, excluded_books=None)
+    assert result == {
+        "classify": {"classification": "ambiguous", "confidence": 0.0},
+        "extract": None,
+    }
+
+
+async def test_analyze_timeout_returns_504(client: VisionClient) -> None:
+    cls_mock = _make_method_mock("analyze", side_effect=TimeoutError())
+    with (
+        patch.object(client, "_modal_cls", cls_mock),
+        pytest.raises(HTTPException) as exc_info,
+    ):
+        await client.analyze(_VALID_IMAGE, excluded_books=None)
+    assert exc_info.value.status_code == 504
+
+
+async def test_analyze_failure_returns_502(client: VisionClient) -> None:
+    cls_mock = _make_method_mock("analyze", side_effect=RuntimeError("boom"))
+    with (
+        patch.object(client, "_modal_cls", cls_mock),
+        pytest.raises(HTTPException) as exc_info,
+    ):
+        await client.analyze(_VALID_IMAGE, excluded_books=None)
+    assert exc_info.value.status_code == 502

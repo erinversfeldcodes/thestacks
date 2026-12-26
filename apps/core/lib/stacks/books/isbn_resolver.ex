@@ -124,6 +124,54 @@ defmodule Stacks.Books.ISBNResolver do
     Application.get_env(:core, :isbn_resolver_cache_enabled, true)
   end
 
+  @doc """
+  The Google Books cover thumbnail for an ISBN, or `nil`. A direct by-ISBN
+  lookup (not `resolve/1`, whose race-first-success can return an Open Library
+  record that has no cover and kill the Google Books task that did). Used by the
+  cover-corroboration gate, which needs the resolved book's cover to compare.
+  """
+  @spec cover_by_isbn(String.t()) :: String.t() | nil
+  def cover_by_isbn(isbn) when is_binary(isbn) and isbn != "" do
+    case make_request(google_books_url("q=isbn:#{isbn}&maxResults=1")) do
+      {:ok, %{"items" => [item | _]}} -> get_in(item, ["volumeInfo", "imageLinks", "thumbnail"])
+      _ -> nil
+    end
+  end
+
+  def cover_by_isbn(_), do: nil
+
+  @doc """
+  Google Books FULL-TEXT candidates for a distinctive transcribed phrase — the
+  back-cover blurb rescue's last tier. The phrase is sent quoted so GB matches
+  it inside descriptions and body text. Returns up to three `%{title:, author:}`
+  maps; every one is a GUESS the caller must verify (title search + cover
+  corroboration), never an identification.
+  """
+  @spec fulltext_candidates(String.t()) :: [%{title: String.t(), author: String.t() | nil}]
+  def fulltext_candidates(phrase) when is_binary(phrase) and phrase != "" do
+    query = URI.encode_www_form(~s("#{phrase}"))
+
+    case make_request(google_books_url("q=#{query}&maxResults=3")) do
+      {:ok, %{"items" => items}} when is_list(items) ->
+        items |> Enum.map(&fulltext_candidate/1) |> Enum.reject(&is_nil/1)
+
+      _ ->
+        []
+    end
+  end
+
+  def fulltext_candidates(_), do: []
+
+  defp fulltext_candidate(item) do
+    info = item["volumeInfo"] || %{}
+    title = info["title"]
+    authors = info |> Map.get("authors", []) |> Enum.join(", ")
+
+    if is_binary(title) and title != "" do
+      %{title: title, author: if(authors != "", do: authors, else: nil)}
+    end
+  end
+
   defp race_resolve(isbn) do
     ol = Task.async(fn -> resolve_open_library(isbn) end)
     gb = Task.async(fn -> resolve_google_books(isbn) end)
@@ -175,8 +223,14 @@ defmodule Stacks.Books.ISBNResolver do
       least one lookup never happened (a fact about us; retry may differ, and it
       must NOT be cached — pre-352 outages were cached as "no such book" for an
       hour).
+
+      ⬛ `title` may be nil when `raw_text` carries a read — the bag-of-words
+      entry: the query set is built from the raw keywords alone and the scorer
+      judges docs against the raw-text tokens. This is how a cover-text read
+      with no discernible title line still searches — the framing the measured
+      title-selection failures argued for.
   """
-  @spec search_by_title(String.t(), String.t() | nil, String.t() | nil, keyword()) ::
+  @spec search_by_title(String.t() | nil, String.t() | nil, String.t() | nil, keyword()) ::
           {:ok, String.t(), map()} | {:error, :not_found | :unavailable}
   def search_by_title(title, author \\ nil, raw_text \\ nil, opts \\ []) do
     excluded_isbns = Keyword.get(opts, :excluded_isbns, [])
@@ -212,21 +266,37 @@ defmodule Stacks.Books.ISBNResolver do
     Application.get_env(:core, :title_search_cache_enabled, true)
   end
 
-  defp do_search_by_title(title, author, raw_text, excluded_isbns, excluded_descriptors) do
+  @doc """
+      The ordered, deduped `{title, author}` query variants tried for a read —
+      progressively broader to handle cut-off titles, subtitles, and bag-of-words
+      reads. Pure and side-effect-free; exposed so `mix eval.recall` can measure
+      candidate generation against the EXACT production query set rather than a
+      divergent reimplementation. `do_search_by_title/5` tries these in order and
+      halts on the first accepted hit.
+  """
+  @spec query_variants(String.t() | nil, String.t() | nil, String.t() | nil) ::
+          [{String.t() | nil, String.t() | nil}]
+  def query_variants(title, author, raw_text) do
     trimmed_title = trim_last_word(title)
     surname = author_surname(author)
     raw_keywords = normalize_raw_text(raw_text)
 
-    signals = %{title: title, author: author, raw_text: raw_text}
-
     enriched_prefix =
-      if raw_keywords != "" do
-        [
-          {title <> " " <> raw_keywords, surname},
-          {raw_keywords, surname}
-        ]
-      else
-        []
+      cond do
+        raw_keywords == "" ->
+          []
+
+        # Bag-of-words entry: no title line at all. Every title-carrying
+        # variant below is dropped by the nil filter, so the raw keywords ARE
+        # the search.
+        is_nil(title) ->
+          [{raw_keywords, surname}]
+
+        true ->
+          [
+            {title <> " " <> raw_keywords, surname},
+            {raw_keywords, surname}
+          ]
       end
 
     main_title = strip_subtitle(title)
@@ -251,13 +321,28 @@ defmodule Stacks.Books.ISBNResolver do
       {raw_keywords, nil}
     ]
 
-    candidates =
-      ([{title, author}] ++
-         enriched_prefix ++ base_candidates ++ subtitle_candidates ++ last_resort)
-      |> Enum.uniq()
-      |> Enum.reject(fn {t, _} -> is_nil(t) or String.trim(t) == "" end)
+    # Author-anchored broad search: with a confident author, search the author's
+    # whole catalogue with NO title scope. The only way to recall the right book
+    # when the title line was misread as the author's OTHER title (the "Either/Or"
+    # read of "The Idiot"). Broadest of all, so it is tried LAST — production's
+    # halt-on-first-hit only reaches it when every title-scoped variant missed.
+    author_anchored =
+      [author, surname]
+      |> Enum.reject(&blank?/1)
+      |> Enum.map(&{nil, &1})
 
-    candidates
+    ([{title, author}] ++
+       enriched_prefix ++
+       base_candidates ++ subtitle_candidates ++ last_resort ++ author_anchored)
+    |> Enum.uniq()
+    |> Enum.reject(fn {t, a} -> blank?(t) and blank?(a) end)
+  end
+
+  defp do_search_by_title(title, author, raw_text, excluded_isbns, excluded_descriptors) do
+    signals = %{title: title, author: author, raw_text: raw_text}
+
+    title
+    |> query_variants(author, raw_text)
     |> Enum.reduce_while(:not_found, fn candidate, determination ->
       case try_candidate(candidate, signals, excluded_isbns, excluded_descriptors) do
         {:ok, _isbn, _metadata} = hit -> {:halt, hit}
@@ -273,6 +358,150 @@ defmodule Stacks.Books.ISBNResolver do
   defp search_result(:not_found), do: {:error, :not_found}
 
   defp search_result(:unavailable), do: {:error, :unavailable}
+
+  @doc """
+      Every candidate ISBN that title-search GENERATES for a read — the union of
+      ISBNs returned across ALL `query_variants/3`, each queried against Open
+      Library then Google Books, with NO scoring, pick, exclusion, or early-halt.
+      This is the recall surface: `search_by_title/4` can only ever resolve to an
+      ISBN in this set, so a miss here bounds everything downstream. Live (hits
+      OL/GB); `mix eval.recall` records it to measure recall offline. Each pair is
+      `{ISBN-13, catalogue title}`, deduped by ISBN — the title is what lets the
+      eval decide recall by the BOOK (title match) rather than a shared ISBN, which
+      an author-anchored query can return for the author's OTHER books.
+
+      ⚠️ `ol_candidates/2` and `gb_candidates/2` mirror the URL and field
+      set of `do_open_library_title_search/5` and `do_google_books_search/5` on
+      purpose — a recall measurement must query exactly what production queries, so
+      a change to those must change these.
+  """
+  @spec candidate_books(String.t() | nil, String.t() | nil, String.t() | nil, keyword()) ::
+          [{String.t(), String.t() | nil}]
+  def candidate_books(title, author, raw_text, opts \\ []) do
+    # `:pause_ms` paces between variants for Open Library's ~3 req/s limit when
+    # RECORDING (the probe fires every variant, unlike production's halt-on-first).
+    # Defaults to 0 so unit tests and ad-hoc calls run at full speed; a full record
+    # run against OL/GB passes a few hundred ms to avoid 429s blowing the fuse.
+    pause_ms = Keyword.get(opts, :pause_ms, 0)
+
+    title
+    |> query_variants(author, raw_text)
+    |> Enum.flat_map(fn {t, a} ->
+      books = ol_candidates(t, a) ++ gb_candidates(t, a)
+      if pause_ms > 0, do: Process.sleep(pause_ms)
+      books
+    end)
+    |> Enum.map(fn {isbn, book_title} -> {ISBN.canonical_isbn13(isbn), book_title} end)
+    |> Enum.reject(fn {isbn, _} -> isbn in [nil, ""] end)
+    |> Enum.uniq_by(&elem(&1, 0))
+  end
+
+  @doc "Just the candidate ISBNs (the recall surface); see `candidate_books/4` for titles."
+  @spec candidate_isbns(String.t() | nil, String.t() | nil, String.t() | nil, keyword()) ::
+          [String.t()]
+  def candidate_isbns(title, author, raw_text, opts \\ []) do
+    title |> candidate_books(author, raw_text, opts) |> Enum.map(&elem(&1, 0))
+  end
+
+  @candidate_fetch_attempts 4
+  @candidate_backoff_base_ms 400
+
+  # Recover from a transient rate-limit (HTTP 429) or a brief 5xx while recording:
+  # retry the request with exponential backoff, bounded so a persistently-failing
+  # query is abandoned (→ the empty-body default) rather than hanging the whole run.
+  # Recorder-only — `candidate_isbns/4` bursts every variant; production `search`
+  # keeps its single attempt plus the circuit breaker, since a per-upload search
+  # does not burst and should fail fast to its caller.
+  defp fetch_with_backoff(
+         url,
+         attempts_left \\ @candidate_fetch_attempts,
+         delay \\ @candidate_backoff_base_ms
+       ) do
+    case make_request(url) do
+      {:ok, _} = ok ->
+        ok
+
+      {:error, _} = err ->
+        if attempts_left > 1 do
+          Process.sleep(delay)
+          fetch_with_backoff(url, attempts_left - 1, delay * 2)
+        else
+          err
+        end
+    end
+  end
+
+  # Shared query builders: production search and the recall mirror MUST issue the
+  # identical URL for a given variant, so both go through these. Either side may
+  # be nil/empty — a nil title searches the author's whole catalogue (the
+  # author-anchored broad query), a nil author searches the title alone;
+  # `query_variants/3` guarantees at least one side is present.
+  defp ol_search_params(title, author) do
+    [{"title", title}, {"author", author}]
+    |> Enum.reject(fn {_k, v} -> blank?(v) end)
+    |> Kernel.++([
+      {"fields", "key,title,subtitle,isbn,author_name,subject,first_publish_year"},
+      {"limit", "5"}
+    ])
+  end
+
+  defp gb_search_query(title, author) do
+    [{"intitle", title}, {"inauthor", author}]
+    |> Enum.reject(fn {_f, v} -> blank?(v) end)
+    |> Enum.map_join("+", fn {field, value} -> "#{field}:#{URI.encode(value)}" end)
+  end
+
+  defp blank?(value), do: is_nil(value) or (is_binary(value) and String.trim(value) == "")
+
+  defp ol_candidates(title, author) do
+    case :fuse.ask(@open_library_fuse, :sync) do
+      :blown ->
+        []
+
+      :ok ->
+        url = "#{@open_library_search_url}?#{URI.encode_query(ol_search_params(title, author))}"
+
+        case fetch_with_backoff(url) do
+          {:ok, %{"docs" => docs}} when is_list(docs) ->
+            Enum.flat_map(docs, &ol_doc_book/1)
+
+          _ ->
+            []
+        end
+    end
+  end
+
+  defp ol_doc_book(doc) do
+    case build_ol_metadata(doc, [], []) do
+      {:ok, isbn, meta} -> [{isbn, meta[:title]}]
+      _ -> []
+    end
+  end
+
+  defp gb_candidates(title, author) do
+    case :fuse.ask(@google_books_fuse, :sync) do
+      :blown ->
+        []
+
+      :ok ->
+        url = google_books_url("q=#{gb_search_query(title, author)}&maxResults=5")
+
+        case fetch_with_backoff(url) do
+          {:ok, %{"items" => items}} when is_list(items) ->
+            Enum.flat_map(items, &gb_item_book/1)
+
+          _ ->
+            []
+        end
+    end
+  end
+
+  defp gb_item_book(item) do
+    case parse_google_books_search_item(item, [], []) do
+      {:ok, isbn, meta} -> [{isbn, meta[:title]}]
+      _ -> []
+    end
+  end
 
   defp try_candidate({t, a}, signals, excluded_isbns, excluded_descriptors) do
     case open_library_title_search(t, a, signals, excluded_isbns, excluded_descriptors) do
@@ -422,14 +651,7 @@ defmodule Stacks.Books.ISBNResolver do
   end
 
   defp do_open_library_title_search(title, author, signals, excluded_isbns, excluded_descriptors) do
-    base = [
-      {"title", title},
-      {"fields", "key,title,subtitle,isbn,author_name,subject,first_publish_year"},
-      {"limit", "5"}
-    ]
-
-    params = if author && author != "", do: base ++ [{"author", author}], else: base
-    url = "#{@open_library_search_url}?#{URI.encode_query(params)}"
+    url = "#{@open_library_search_url}?#{URI.encode_query(ol_search_params(title, author))}"
 
     case make_request(url) do
       {:ok, %{"docs" => docs}} when is_list(docs) ->
@@ -463,6 +685,7 @@ defmodule Stacks.Books.ISBNResolver do
         author: if(author_str != "", do: author_str, else: nil),
         subjects: doc |> Map.get("subject", []) |> Enum.take(5),
         publication_year: doc["first_publish_year"],
+        cover_image_url: ol_search_cover_url(doc),
         source: :open_library
       }
 
@@ -483,14 +706,7 @@ defmodule Stacks.Books.ISBNResolver do
   end
 
   defp do_google_books_search(title, author, signals, excluded_isbns, excluded_descriptors) do
-    query =
-      if author && author != "" do
-        "intitle:#{URI.encode(title)}+inauthor:#{URI.encode(author)}"
-      else
-        "intitle:#{URI.encode(title)}"
-      end
-
-    url = google_books_url("q=#{query}&maxResults=5")
+    url = google_books_url("q=#{gb_search_query(title, author)}&maxResults=5")
 
     case make_request(url) do
       {:ok, %{"items" => items}} when is_list(items) ->
@@ -804,6 +1020,14 @@ defmodule Stacks.Books.ISBNResolver do
   end
 
   defp parse_google_books(_), do: {:error, :not_found}
+
+  # OL search docs expose a numeric cover id (`cover_i`) when the work has a
+  # cover; the search builder above would otherwise drop it, leaving a
+  # title-resolved candidate with no cover for the corroboration gate to judge.
+  defp ol_search_cover_url(%{"cover_i" => id}) when is_integer(id),
+    do: "https://covers.openlibrary.org/b/id/#{id}-L.jpg"
+
+  defp ol_search_cover_url(_), do: nil
 
   defp parse_year(nil), do: nil
 

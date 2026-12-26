@@ -13,12 +13,19 @@ Tests cover:
 from __future__ import annotations
 
 import io
+import sys
+import types
+from typing import TYPE_CHECKING
 
 import barcode
 from barcode.writer import ImageWriter
 from PIL import Image
 
+from app.services import local_ocr
 from app.services.local_ocr import local_isbn_scan
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def _generate_ean13_barcode_bytes(isbn13: str) -> bytes:
@@ -182,3 +189,72 @@ class TestLocalISBNScanSilentFailure:
         image_bytes = _generate_ean13_barcode_bytes(valid_isbn)
         result = local_isbn_scan(image_bytes)
         assert result == valid_isbn
+
+
+# ---------------------------------------------------------------------------
+# Robust path (VISION_BARCODE_ROBUST): zxing-cpp + enhancement sweep.
+# zxing-cpp is never installed in this venv (Modal-image-only, like the GPU
+# libraries), so the zxing branch is exercised through a fake module in
+# sys.modules — which also pins the contract that a check-digit-invalid decode
+# from the stronger decoder is still refused.
+# ---------------------------------------------------------------------------
+
+
+def _blank_image_bytes() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (120, 120), "white").save(buf, format="PNG")
+    buf.seek(0)
+    return buf.read()
+
+
+def _fake_zxing(text: str) -> types.ModuleType:
+    mod = types.ModuleType("zxingcpp")
+    result = types.SimpleNamespace(text=text)
+    mod.read_barcodes = lambda _image: [result]  # type: ignore[attr-defined]
+    return mod
+
+
+def test_robust_path_zxing_recovers_an_isbn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """pyzbar finds nothing; the zxing sweep returns a check-digit-valid ISBN."""
+    monkeypatch.setattr(local_ocr, "_ROBUST", True)
+    monkeypatch.setitem(sys.modules, "zxingcpp", _fake_zxing("9780306406157"))
+    assert local_ocr.local_isbn_scan(_blank_image_bytes()) == "9780306406157"
+
+
+def test_robust_path_refuses_checksum_invalid_zxing_decode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stronger decoder does not get a weaker gate: bad check digit → None."""
+    monkeypatch.setattr(local_ocr, "_ROBUST", True)
+    monkeypatch.setitem(sys.modules, "zxingcpp", _fake_zxing("9780306406158"))
+    assert local_ocr.local_isbn_scan(_blank_image_bytes()) is None
+
+
+def test_robust_path_without_zxing_installed_is_a_noop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Flag on, package absent (the venv/CI reality): the sweep no-ops to None."""
+    monkeypatch.setattr(local_ocr, "_ROBUST", True)
+    monkeypatch.setitem(sys.modules, "zxingcpp", None)  # import raises
+    assert local_ocr.local_isbn_scan(_blank_image_bytes()) is None
+
+
+def test_robust_path_survives_a_raising_decoder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_scan_zxing` never raises — a crashing decoder reads as 'nothing found'."""
+    mod = types.ModuleType("zxingcpp")
+
+    def _boom(_image: object) -> list[object]:
+        raise RuntimeError("decoder crashed")
+
+    mod.read_barcodes = _boom  # type: ignore[attr-defined]
+    monkeypatch.setattr(local_ocr, "_ROBUST", True)
+    monkeypatch.setitem(sys.modules, "zxingcpp", mod)
+    assert local_ocr.local_isbn_scan(_blank_image_bytes()) is None
+
+
+def test_enhance_variants_shapes() -> None:
+    """The enhancement pass yields a 2x sharpened upscale and a grayscale pass."""
+    image = Image.new("RGB", (60, 40), "white")
+    upscaled, gray = local_ocr._enhance_variants(image)
+    assert upscaled.size == (120, 80)
+    assert gray.mode == "L"

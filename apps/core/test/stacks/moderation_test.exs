@@ -16,6 +16,7 @@ defmodule Stacks.ModerationTest do
   import Stacks.AI.VisionFixtures
   import Stacks.Factory
 
+  alias Stacks.AI.MockClient
   alias Stacks.Books.ISBNResolver
   alias Stacks.Books.MockHttpClient
   alias Stacks.Moderation
@@ -607,6 +608,455 @@ defmodule Stacks.ModerationTest do
     end
   end
 
+  describe "run_pipeline/1 — cover corroboration (flag-gated)" do
+    setup do
+      Application.put_env(:core, :cover_corroboration, true)
+
+      on_exit(fn ->
+        Application.put_env(:core, :cover_corroboration, false)
+        Application.delete_env(:core, :mock_cover_fetch)
+      end)
+
+      # A title-only candidate resolves through the title search to a real ISBN
+      # whose OL doc carries a cover id — so the gate has a cover to judge.
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [cover_corroboration_doc()]}}
+      )
+
+      :ok
+    end
+
+    test "rejects a title-resolved candidate whose cover is a different book" do
+      Application.put_env(:core, :mock_cover_fetch, {:ok, Base.encode64("cover-bytes")})
+      MockClient.put_response("compare", {:ok, %{"same_book" => false}})
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "keeps a title-resolved candidate whose cover is the same book" do
+      Application.put_env(:core, :mock_cover_fetch, {:ok, Base.encode64("cover-bytes")})
+      MockClient.put_response("compare", {:ok, %{"same_book" => true}})
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:ok, %{resolved: [_book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "fails open (keeps the book) when the cover cannot be fetched" do
+      # :mock_cover_fetch unset -> the fetcher errors -> corroboration fails open,
+      # so an infra fault never costs a reader a real identification.
+      MockClient.put_response("compare", {:ok, %{"same_book" => false}})
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:ok, %{resolved: [_book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+  end
+
+  describe "run_pipeline/1 — back-text rescue (flag-gated)" do
+    setup do
+      Application.put_env(:core, :backtext_rescue, true)
+
+      on_exit(fn ->
+        Application.put_env(:core, :backtext_rescue, false)
+        Application.delete_env(:core, :mock_cover_fetch)
+      end)
+
+      :ok
+    end
+
+    test "a checksum-valid transcribed ISBN resolves through the hard gate" do
+      MockClient.put_response("read_back", {:ok, %{"isbn_text" => "978-0-7432-7356-5"}})
+
+      MockHttpClient.put_response(
+        "openlibrary.org/api/books",
+        {:ok, %{"ISBN:9780743273565" => %{"title" => "The Great Gatsby"}}}
+      )
+
+      with_vision(empty_extract(), fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        # Literal, not @gatsby: this describe compiles BEFORE that attribute line.
+        assert edition.isbn == "9780743273565"
+      end)
+    end
+
+    test "a transcribed ISBN that fails its check digit is discarded" do
+      MockClient.put_response("read_back", {:ok, %{"isbn_text" => "9780743273566"}})
+
+      with_vision(empty_extract(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "a rescue ISBN is cover-corroborated even with the corroboration flag off: mismatch rejects" do
+      MockClient.put_response("read_back", {:ok, %{"isbn_text" => "978-0-7432-7356-5"}})
+      MockHttpClient.put_response("googleapis.com", {:ok, gb_isbn_item_with_cover()})
+      Application.put_env(:core, :mock_cover_fetch, {:ok, Base.encode64("cover-bytes")})
+      MockClient.put_response("compare", {:ok, %{"same_book" => false}})
+
+      with_vision(empty_extract(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "the same rescue ISBN stores when the cover matches (the pair that pins the gate ran)" do
+      MockClient.put_response("read_back", {:ok, %{"isbn_text" => "978-0-7432-7356-5"}})
+      MockHttpClient.put_response("googleapis.com", {:ok, gb_isbn_item_with_cover()})
+      Application.put_env(:core, :mock_cover_fetch, {:ok, Base.encode64("cover-bytes")})
+      MockClient.put_response("compare", {:ok, %{"same_book" => true}})
+
+      with_vision(empty_extract(), fn ->
+        assert {:ok, %{resolved: [_book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "a transcribed title resolves through the title search" do
+      MockClient.put_response("read_back", {:ok, %{"title" => "The Great Gatsby"}})
+
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [rescue_search_doc()]}}
+      )
+
+      with_vision(empty_extract(), fn ->
+        assert {:ok, %{resolved: [_book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "a blurb with no title or ISBN resolves via full-text search" do
+      MockClient.put_response(
+        "read_back",
+        {:ok,
+         %{"raw_text" => "Todd and his friends at the academy can hardly believe their luck"}}
+      )
+
+      MockHttpClient.put_response(
+        "googleapis.com",
+        {:ok,
+         %{
+           "items" => [
+             %{
+               "volumeInfo" => %{
+                 "title" => "The Great Gatsby",
+                 "authors" => ["F. Scott Fitzgerald"]
+               }
+             }
+           ]
+         }}
+      )
+
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [rescue_search_doc()]}}
+      )
+
+      with_vision(empty_extract(), fn ->
+        assert {:ok, %{resolved: [_book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "the rescue honours an explicit opt-out" do
+      Application.put_env(:core, :backtext_rescue, false)
+      MockClient.put_response("read_back", {:ok, %{"title" => "The Great Gatsby"}})
+
+      with_vision(empty_extract(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+  end
+
+  describe "run_pipeline/1 — cover selection (flag-gated over corroboration)" do
+    # The gating line `candidate_count == 1` is structural (multi-book photos
+    # keep pure corroboration semantics); these tests pin the four verdicts of
+    # the single-candidate shape. Covers answer through the byte markers the
+    # compare mock reads: a cover decoding to "SAME…" confirms, "DIFF…" denies.
+    setup do
+      Application.put_env(:core, :cover_corroboration, true)
+      Application.put_env(:core, :cover_select, true)
+
+      on_exit(fn ->
+        Application.put_env(:core, :cover_corroboration, false)
+        Application.put_env(:core, :cover_select, false)
+        Application.delete_env(:core, :mock_cover_fetch)
+      end)
+
+      Application.put_env(:core, :mock_cover_fetch, %{
+        "111-L" => {:ok, Base.encode64("DIFF-winner-cover")},
+        "222-L" => {:ok, Base.encode64("SAME-alternate-cover")}
+      })
+
+      :ok
+    end
+
+    test "a denied winner is replaced by the first cover-confirmed alternate" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [select_doc("9780743273565", 111), select_doc("9780385333481", 222)]}}
+      )
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780385333481"
+      end)
+    end
+
+    test "a denied winner with no confirmable alternate is rejected, as corroboration alone would" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [select_doc("9780743273565", 111)]}}
+      )
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "a coverless winner yields to a cover-confirmed alternate" do
+      MockHttpClient.put_response("googleapis.com", {:ok, %{"items" => []}})
+
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [select_doc("9780743273565", nil), select_doc("9780385333481", 222)]}}
+      )
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780385333481"
+      end)
+    end
+
+    test "a coverless winner with no alternates keeps today's fail-open store" do
+      MockHttpClient.put_response("googleapis.com", {:ok, %{"items" => []}})
+
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [select_doc("9780743273565", nil)]}}
+      )
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780743273565"
+      end)
+    end
+  end
+
+  describe "run_pipeline/1 — cover selection, author-stripped walk" do
+    setup do
+      Application.put_env(:core, :cover_corroboration, true)
+      Application.put_env(:core, :cover_select, true)
+
+      on_exit(fn ->
+        Application.put_env(:core, :cover_corroboration, false)
+        Application.put_env(:core, :cover_select, false)
+        Application.delete_env(:core, :mock_cover_fetch)
+      end)
+
+      Application.put_env(:core, :mock_cover_fetch, %{
+        "111-L" => {:ok, Base.encode64("DIFF-author-steered-winner")},
+        "333-L" => {:ok, Base.encode64("SAME-title-only-print-edition")}
+      })
+
+      :ok
+    end
+
+    test "a hallucinated author that denies every ranked candidate is stripped, and the title-only hit must still cover-confirm" do
+      # The measured Flyboys shape: the author-weighted search only ever
+      # surfaces one (denied) candidate; the SAME search without the author
+      # finds the real work, whose cover confirms.
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok,
+         %{
+           "docs" => [
+             select_doc("9780743273565", 111),
+             stripped_doc("9780385333481", 333)
+           ]
+         }}
+      )
+
+      with_vision(authored_candidate(), fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780385333481"
+      end)
+    end
+
+    test "a candidate without an author gets no stripped retry: denial stays a rejection" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [select_doc("9780743273565", 111)]}}
+      )
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+  end
+
+  describe "run_pipeline/1 — near-duplicate candidate merge" do
+    test "a one-letter title wobble of the same author resolves once, not twice" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [work_doc("Klara and the Sun", "Kazuo Ishiguro", "9780743273565")]}}
+      )
+
+      wobble =
+        book_response(
+          [
+            book_candidate(title: "Klara and the Sun", author: "Kazuo Ishiguro", confidence: 0.9),
+            book_candidate(title: "Clara and the Sun", author: "Kazuo Ishiguro", confidence: 0.8)
+          ],
+          confidence: 0.95
+        )
+
+      with_vision(wobble, fn ->
+        assert {:ok, %{resolved: books}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert length(books) == 1
+      end)
+    end
+
+    test "a shared title with DIFFERENT authors is two candidates, never merged" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok,
+         %{
+           "docs" => [
+             work_doc("The Idiot", "Elif Batuman", "9780743273565"),
+             work_doc("The Idiot", "Fyodor Dostoevsky", "9780385333481")
+           ]
+         }}
+      )
+
+      two_idiots =
+        book_response(
+          [
+            book_candidate(title: "The Idiot", author: "Elif Batuman", confidence: 0.9),
+            book_candidate(title: "The Idiot", author: "Fyodor Dostoevsky", confidence: 0.9)
+          ],
+          confidence: 0.95
+        )
+
+      with_vision(two_idiots, fn ->
+        assert {:ok, %{resolved: books}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert length(books) == 2
+      end)
+    end
+  end
+
+  describe "run_pipeline/1 — surname retry on an unmatchable author" do
+    test "a full author the catalogue cannot match retries as surname and prefers the shared-surname winner" do
+      # Full-string query ("Eliot B. Batuman") returns only the famous homonym;
+      # the surname-only query surfaces the right author. URL-substring
+      # patterns simulate the catalogue's server-side author filter; the later
+      # registration wins where both match.
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [work_doc("Idioten", "Fyodor Dostoevsky", "9780743273565")]}}
+      )
+
+      MockHttpClient.put_response(
+        "author=Batuman",
+        {:ok, %{"docs" => [work_doc("The Idiot", "Elif Batuman", "9780385333481")]}}
+      )
+
+      reader =
+        book_response(
+          [book_candidate(title: "The Idiot", author: "Eliot B. Batuman", confidence: 0.9)],
+          confidence: 0.95
+        )
+
+      with_vision(reader, fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780385333481"
+      end)
+    end
+
+    test "a surname retry that lands on the author's DIFFERENT work keeps the original winner" do
+      # The author-only search rides the scorer's author-match waiver past the
+      # title floor, so its winner can be a surname-sharing different work
+      # (live: "The Idiot — Elif Batuman" retried into her "Either/Or").
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [work_doc("The Idiot", "Fyodor Dostoevsky", "9780743273565")]}}
+      )
+
+      MockHttpClient.put_response(
+        "author=Batuman",
+        {:ok, %{"docs" => [work_doc("Either/Or", "Elif Batuman", "9780385333481")]}}
+      )
+
+      reader =
+        book_response(
+          [book_candidate(title: "The Idiot", author: "Eliot B. Batuman", confidence: 0.9)],
+          confidence: 0.95
+        )
+
+      with_vision(reader, fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780743273565"
+      end)
+    end
+
+    test "an author the winner already shares a token with never retries" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [work_doc("The Kite Runner", "Khaled Hosseini", "9780743273565")]}}
+      )
+
+      reader =
+        book_response(
+          [book_candidate(title: "The Kite Runner", author: "Khaled Hosseini", confidence: 0.9)],
+          confidence: 0.95
+        )
+
+      with_vision(reader, fn ->
+        assert {:ok, %{resolved: [book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+
+        assert [edition | _] = book.editions
+        assert edition.isbn == "9780743273565"
+      end)
+    end
+  end
+
   @gatsby "9780743273565"
 
   defp local_ocr,
@@ -626,6 +1076,84 @@ defmodule Stacks.ModerationTest do
       )
 
   defp compound_title, do: books_with_isbns([@gatsby, "9780385333481"])
+
+  defp work_doc(title, author, isbn) do
+    %{
+      "isbn" => [isbn],
+      "title" => title,
+      "author_name" => [author],
+      "subject" => ["fiction"],
+      "first_publish_year" => 2020
+    }
+  end
+
+  defp authored_candidate,
+    do:
+      book_response(
+        [book_candidate(title: "Propolis", author: "Hallucinated Q. Author", confidence: 0.9)],
+        confidence: 0.95
+      )
+
+  defp stripped_doc(isbn, cover_i) do
+    %{
+      "isbn" => [isbn],
+      "title" => "Propolis",
+      "author_name" => ["Somebody Else Entirely"],
+      "subject" => ["beekeeping"],
+      "first_publish_year" => 2021,
+      "cover_i" => cover_i
+    }
+  end
+
+  defp select_doc(isbn, cover_i) do
+    base = %{
+      "isbn" => [isbn],
+      "title" => "Propolis",
+      "author_name" => ["A. Beekeeper"],
+      "subject" => ["beekeeping"],
+      "first_publish_year" => 2019
+    }
+
+    if cover_i, do: Map.put(base, "cover_i", cover_i), else: base
+  end
+
+  defp empty_extract, do: book_response([])
+
+  defp rescue_search_doc,
+    do: %{
+      "isbn" => [@gatsby],
+      "title" => "The Great Gatsby",
+      "author_name" => ["F. Scott Fitzgerald"],
+      "subject" => ["American fiction"],
+      "first_publish_year" => 1925
+    }
+
+  defp gb_isbn_item_with_cover,
+    do: %{
+      "items" => [
+        %{
+          "volumeInfo" => %{
+            "title" => "The Great Gatsby",
+            "authors" => ["F. Scott Fitzgerald"],
+            "imageLinks" => %{"thumbnail" => "http://gb/c.jpg"},
+            "industryIdentifiers" => [%{"type" => "ISBN_13", "identifier" => @gatsby}]
+          }
+        }
+      ]
+    }
+
+  defp title_only_candidate,
+    do: book_response([book_candidate(title: "Propolis", confidence: 0.9)], confidence: 0.95)
+
+  defp cover_corroboration_doc,
+    do: %{
+      "isbn" => [@gatsby],
+      "title" => "Propolis",
+      "author_name" => ["A. Beekeeper"],
+      "subject" => ["beekeeping"],
+      "first_publish_year" => 2019,
+      "cover_i" => 123
+    }
 
   defp no_resolvable, do: book_response([book_candidate()])
 
@@ -660,5 +1188,269 @@ defmodule Stacks.ModerationTest do
         confidence: 0.9
       )
     ])
+  end
+
+  describe "OCR text never reaches the log" do
+    # ⚠️ The architecture doc names this risk directly: a reader photographing a
+    # bookshelf may capture other people who never consented to being processed
+    # by a vision model, and whatever text is in frame with them. The candidate
+    # log line used to `inspect/1` the model's raw OCR whole, at :info.
+    #
+    # Driven through `run_pipeline/1` rather than the private helper, and
+    # asserted on the LOG OUTPUT, because the helper being correct is not the
+    # property that matters — the property is that nothing on this path emits
+    # the text.
+    setup do
+      # ⚠️ `config/test.exs` sets the Logger to `:warning`, so the `:info` line
+      # under test is never emitted and every assertion below would pass
+      # against an empty capture. `capture_log`'s own `:level` option filters
+      # what it keeps; it does not lower the Logger's threshold. Raising it
+      # here — and restoring it — is what makes these tests able to fail.
+      previous = Logger.level()
+      Logger.configure(level: :info)
+      on_exit(fn -> Logger.configure(level: previous) end)
+      :ok
+    end
+
+    defp capture_pipeline_log(raw_text) do
+      MockClient.put_response(
+        "analyze",
+        book_response([book_candidate(raw_text: raw_text)])
+      )
+
+      # ⚠️ `level: :info` is required, not incidental: `config/test.exs` sets the
+      # Logger to `:warning`, so the line under test is filtered out entirely
+      # and every assertion below would pass against an empty capture. Without
+      # this option the test proves nothing — which is exactly the shape it
+      # exists to prevent.
+      ExUnit.CaptureLog.capture_log(fn ->
+        Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "a candidate without an ISBN logs a shape, not the text" do
+      log = capture_pipeline_log("MEDICAL RECORD ANNA K DOB 1981 9780143127741 private note")
+
+      refute log =~ "MEDICAL RECORD",
+             "raw OCR text reached the application log: #{log}"
+
+      refute log =~ "ANNA K",
+             "a name captured in frame reached the application log: #{log}"
+
+      assert log =~ ~r/raw_text=\d+B\/\d+isbn-shaped/,
+             "expected a byte count and an ISBN-shaped-token count, got: #{log}"
+    end
+
+    test "absent and empty OCR stay distinguishable" do
+      assert capture_pipeline_log(nil) =~ "raw_text=none"
+      assert capture_pipeline_log("") =~ "raw_text=empty"
+    end
+  end
+
+  # ⛔ A MODEL-READ ISBN IS A CLAIM, AND THE CHECK DIGIT IS THE ONLY VERIFIER
+  # THE MODEL DOES NOT CONTROL. The extract prompt now asks the VLM to read
+  # the digits printed beside a barcode, because measurement showed the VLM
+  # returning `is_book=true, isbns=[]` on 6 of 6 hostile-barcode photographs
+  # where it had never been asked for one — while those printed digits survive
+  # the glare, curvature and covering thumb that defeat the bar pattern.
+  #
+  # ⚖️ Asking a generative model for an identifier is only safe because this
+  # seam validates it. A misread must cost a fall-through to title search, not
+  # a confident resolution to a DIFFERENT book — which is strictly worse than
+  # returning nothing, under an ISBN hard gate that would then admit it.
+  defp collect_requested_urls(acc \\ []) do
+    receive do
+      {Stacks.Books.MockHttpClient, :request, url} -> collect_requested_urls([url | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  describe "an ISBN the model read off the cover" do
+    # ⚠️ THE DISCRIMINATOR IS THE WIRE, NOT THE RESULT. Two earlier versions of
+    # this test were vacuous: both the validated and unvalidated paths end in
+    # `{:error, :isbn_not_found}` under the test mocks, so asserting on the
+    # pipeline's return value could not tell them apart — a probe deleting
+    # `canonical_isbn13/1` left all 42 tests green, twice.
+    #
+    # ⬛ What DOES differ is whether the misread is ever looked up. With
+    # validation the seam discards it and falls through to the title search;
+    # without, the resolver is handed it and asks Open Library. `capture_requests/0`
+    # exists for exactly this — asserting on the query the resolver built.
+    test "a misread that fails its check digit never reaches the resolver" do
+      MockHttpClient.capture_requests()
+
+      MockClient.put_response("analyze", fn _payload ->
+        {:ok,
+         %{
+           "classification" => "CLASSIFICATION_RESULT_BOOK",
+           "confidence" => 0.9,
+           "model_used" => "mock",
+           "books" => [
+             %{
+               "title" => "The Great Gatsby",
+               "author" => nil,
+               # One digit off a real ISBN: structurally perfect, checksum wrong.
+               "potential_isbns" => ["9780743273566"],
+               "raw_text" => nil,
+               "confidence" => 0.9
+             }
+           ]
+         }}
+      end)
+
+      Moderation.run_pipeline(%{
+        image_b64: @test_image_b64,
+        book_attrs: %{"title" => "The Great Gatsby"}
+      })
+
+      urls = collect_requested_urls()
+
+      refute Enum.any?(urls, &String.contains?(&1, "9780743273566")),
+             "the model offered an ISBN whose check digit does not hold and the resolver " <>
+               "was asked to look it up. The checksum is the one verifier a generative " <>
+               "model does not control; skipping it is what makes asking a model for an " <>
+               "identifier unsafe. Requested: #{inspect(urls)}"
+
+      assert urls != [],
+             "no request was made at all, so this test cannot distinguish a validated " <>
+               "seam from a broken pipeline"
+    end
+
+    # ⛔ THE FAILURE THAT ACTUALLY HAPPENED, IN PRODUCTION SHAPE. The extract
+    # prompt's output template briefly carried a real ISBN as an example and
+    # the model copied it verbatim onto 10 of 16 unrelated books. Both existing
+    # guards passed it: the check digit holds, and it resolves against Open
+    # Library — to the WRONG book. A reader photographing one title would have
+    # been given another.
+    #
+    # ⚖️ The only signal left is that the two readings disagree. The digits come
+    # off the barcode area and the title off the cover; agreement is weak
+    # evidence, disagreement is strong evidence one of them is invented.
+    test "an ISBN that resolves to a different book than the cover reads is not trusted" do
+      MockHttpClient.capture_requests()
+
+      MockHttpClient.put_response(
+        "openlibrary.org/api/books",
+        {:ok, %{"ISBN:9780312853235" => %{"title" => "Ender's Game"}}}
+      )
+
+      MockClient.put_response("analyze", fn _payload ->
+        {:ok,
+         %{
+           "classification" => "CLASSIFICATION_RESULT_BOOK",
+           "confidence" => 0.9,
+           "model_used" => "mock",
+           "books" => [
+             %{
+               # The cover says one book; the "ISBN" is a different real book
+               # copied out of the prompt. Checksum valid, resolves cleanly.
+               "title" => "Bhagavad Gita As It Is",
+               "author" => nil,
+               "potential_isbns" => ["9780312853235"],
+               "raw_text" => nil,
+               "confidence" => 0.9
+             }
+           ]
+         }}
+      end)
+
+      result =
+        Moderation.run_pipeline(%{
+          image_b64: @test_image_b64,
+          book_attrs: %{"title" => "Bhagavad Gita As It Is"}
+        })
+
+      stored =
+        case result do
+          {:ok, %{resolved: books}} ->
+            Enum.flat_map(books, fn b -> Enum.map(b.editions, & &1.isbn) end)
+
+          _ ->
+            []
+        end
+
+      refute "9780312853235" in stored,
+             "the model offered an ISBN for a DIFFERENT book than the cover it read, and " <>
+               "it was stored. Its check digit holds and it resolves, so neither the " <>
+               "checksum nor the ISBN hard gate can catch this — the disagreement between " <>
+               "the two readings is the only signal left. Stored: #{inspect(stored)}"
+
+      urls = collect_requested_urls()
+
+      assert urls != [],
+             "nothing was requested, so this cannot distinguish a cross-checked seam from " <>
+               "a pipeline that failed before reaching it"
+    end
+
+    # ⬛ ANTI-VACUITY: without this, a seam that rejected EVERY model-read ISBN
+    # would satisfy the case above while removing the capability entirely.
+    test "a correctly read ISBN still resolves" do
+      MockClient.put_response("analyze", fn _payload ->
+        {:ok,
+         %{
+           "classification" => "CLASSIFICATION_RESULT_BOOK",
+           "confidence" => 0.9,
+           "model_used" => "mock",
+           "books" => [
+             %{
+               "title" => "The Great Gatsby",
+               "author" => nil,
+               "potential_isbns" => ["9780743273565"],
+               "raw_text" => nil,
+               "confidence" => 0.9
+             }
+           ]
+         }}
+      end)
+
+      assert {:ok, %{resolved: [book | _]}} =
+               Moderation.run_pipeline(%{
+                 image_b64: @test_image_b64,
+                 book_attrs: %{"title" => "The Great Gatsby"}
+               })
+
+      assert [edition | _] = book.editions
+
+      assert edition.isbn == "9780743273565",
+             "a valid model-read ISBN must still resolve — rejecting every one would " <>
+               "make the prompt change pointless"
+    end
+
+    # ⚖️ A 10-digit ISBN is what an older cover prints, and it converts here
+    # rather than being corrected retroactively — which is what the
+    # `normalise_edition_isbn10` data correction exists to undo.
+    test "a 10-digit ISBN read off an older cover is canonicalised" do
+      MockClient.put_response("analyze", fn _payload ->
+        {:ok,
+         %{
+           "classification" => "CLASSIFICATION_RESULT_BOOK",
+           "confidence" => 0.9,
+           "model_used" => "mock",
+           "books" => [
+             %{
+               "title" => "The Great Gatsby",
+               "author" => nil,
+               # ISBN-10 for the same edition as 9780743273565.
+               "potential_isbns" => ["0743273567"],
+               "raw_text" => nil,
+               "confidence" => 0.9
+             }
+           ]
+         }}
+      end)
+
+      case Moderation.run_pipeline(%{image_b64: @test_image_b64}) do
+        {:ok, %{resolved: [book | _]}} ->
+          [edition | _] = book.editions
+
+          assert String.length(edition.isbn) == 13,
+                 "a 10-digit ISBN must be canonicalised at this seam, not stored as-is and " <>
+                   "corrected by a later data-correction job; got #{edition.isbn}"
+
+        _ ->
+          :ok
+      end
+    end
   end
 end

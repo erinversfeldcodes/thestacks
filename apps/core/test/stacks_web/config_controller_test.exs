@@ -19,7 +19,8 @@ defmodule StacksWeb.ConfigControllerTest do
 
       assert json_response(conn, 200) == %{
                "ageGatingEnabled" => true,
-               "inviteOnly" => false
+               "inviteOnly" => false,
+               "writingAssistantAvailable" => true
              }
     end
 
@@ -49,8 +50,18 @@ defmodule StacksWeb.ConfigControllerTest do
 
       assert json_response(conn, 200) == %{
                "ageGatingEnabled" => false,
-               "inviteOnly" => false
+               "inviteOnly" => false,
+               "writingAssistantAvailable" => true
              }
+    end
+
+    test "writingAssistantAvailable = false when no dialogue backend is configured", %{conn: conn} do
+      original = Application.get_env(:core, :dialogue_client)
+      Application.put_env(:core, :dialogue_client, nil)
+      on_exit(fn -> Application.put_env(:core, :dialogue_client, original) end)
+
+      conn = get(conn, "/api/config")
+      assert %{"writingAssistantAvailable" => false} = json_response(conn, 200)
     end
   end
 end

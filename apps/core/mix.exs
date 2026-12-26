@@ -66,6 +66,7 @@ defmodule Core.MixProject do
       {:swoosh, "~> 1.16"},
       {:req, "~> 0.5"},
       {:finch, "~> 0.19"},
+      {:floki, "~> 0.36"},
       {:broadway, "~> 1.1"},
       {:elixir_feed_parser, "~> 2.1"},
       {:ex_aws, "~> 2.5"},

@@ -51,6 +51,27 @@ defmodule Stacks.Books.ISBNResolverTest do
     }
   end
 
+  describe "cover_by_isbn/1" do
+    test "returns the Google Books thumbnail for the ISBN" do
+      MockHttpClient.put_response(
+        "googleapis.com",
+        {:ok,
+         %{"items" => [%{"volumeInfo" => %{"imageLinks" => %{"thumbnail" => "http://gb/c.jpg"}}}]}}
+      )
+
+      assert ISBNResolver.cover_by_isbn("9780743273565") == "http://gb/c.jpg"
+    end
+
+    test "returns nil when Google Books has no item for the ISBN" do
+      MockHttpClient.put_response("googleapis.com", {:ok, %{"items" => []}})
+      assert ISBNResolver.cover_by_isbn("9780000000000") == nil
+    end
+
+    test "returns nil for a blank ISBN without a request" do
+      assert ISBNResolver.cover_by_isbn("") == nil
+    end
+  end
+
   defp ol_search_doc(opts \\ []) do
     doc = %{
       "isbn" => opts[:isbn] || ["9780743273565"],
@@ -310,6 +331,27 @@ defmodule Stacks.Books.ISBNResolverTest do
 
       assert {:ok, meta} = ISBNResolver.resolve(isbn)
       assert meta.publication_year == 2004
+    end
+  end
+
+  describe "search_by_title/4 — bag-of-words (nil title, raw_text only)" do
+    test "a raw-text read with no title line still searches and resolves" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [ol_search_doc()]}}
+      )
+
+      assert {:ok, "9780743273565", meta} =
+               ISBNResolver.search_by_title(nil, nil, "the great gatsby f scott fitzgerald")
+
+      assert meta.source == :open_library
+    end
+
+    test "nothing read means nothing searched — no fabricated query" do
+      # No HTTP fixture on purpose: a query issued here would surface as the
+      # mock's unexpected-call failure, so :not_found proves no lookup ran.
+      assert {:error, :not_found} = ISBNResolver.search_by_title(nil, nil, nil)
+      assert {:error, :not_found} = ISBNResolver.search_by_title(nil, "An Author", "")
     end
   end
 
@@ -970,6 +1012,62 @@ defmodule Stacks.Books.ISBNResolverTest do
 
       assert {:ok, isbn_without, _} = ISBNResolver.search_by_title("Gatsby", "Fitzgerald")
       assert isbn_with == isbn_without
+    end
+  end
+
+  describe "candidate_isbns/4 (recall probe)" do
+    test "unions ISBNs from OL and GB across every query variant, deduped" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [ol_search_doc(isbn: ["9780000000001"])]}}
+      )
+
+      MockHttpClient.put_response(
+        "googleapis.com",
+        {:ok,
+         %{
+           "items" => [
+             google_item(identifiers: [%{"type" => "ISBN_13", "identifier" => "9780000000002"}])
+           ]
+         }}
+      )
+
+      isbns = ISBNResolver.candidate_isbns("A Distinctive Title", "Some Author", nil)
+
+      assert "9780000000001" in isbns
+      assert "9780000000002" in isbns
+      assert isbns == Enum.uniq(isbns)
+    end
+
+    test "returns [] when neither catalogue yields a candidate" do
+      MockHttpClient.put_response("openlibrary.org/search.json", {:ok, %{"docs" => []}})
+      MockHttpClient.put_response("googleapis.com", {:ok, %{"items" => []}})
+
+      assert ISBNResolver.candidate_isbns("No Such Book Here", "Nobody", nil) == []
+    end
+
+    test "candidate_books/4 carries each candidate's title (so recall is judged by book)" do
+      MockHttpClient.put_response(
+        "openlibrary.org/search.json",
+        {:ok, %{"docs" => [ol_search_doc(isbn: ["9780000000001"], title: "A Known Title")]}}
+      )
+
+      MockHttpClient.put_response("googleapis.com", {:ok, %{"items" => []}})
+
+      books = ISBNResolver.candidate_books("A Known Title", "An Author", nil)
+      assert {"9780000000001", "A Known Title"} in books
+    end
+  end
+
+  describe "query_variants/3 (author-anchored broad search)" do
+    test "emits an author-only variant (nil title) when an author is present" do
+      variants = ISBNResolver.query_variants("Either/Or", "Elif Batuman", nil)
+      assert {nil, "Elif Batuman"} in variants
+    end
+
+    test "emits no nil-title variant when the author is blank" do
+      variants = ISBNResolver.query_variants("Some Title", nil, nil)
+      refute Enum.any?(variants, fn {t, _a} -> is_nil(t) end)
     end
   end
 end

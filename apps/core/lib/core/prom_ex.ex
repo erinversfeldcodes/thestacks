@@ -46,7 +46,8 @@ defmodule Core.PromEx do
       {:core, "grafana/visibility_social.json"},
       {:core, "grafana/gdpr_data_rights.json"},
       {:core, "grafana/discovery.json"},
-      {:core, "grafana/platform_ops.json"}
+      {:core, "grafana/platform_ops.json"},
+      {:core, "grafana/writing_assistant.json"}
     ]
   end
 end
