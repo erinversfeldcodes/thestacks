@@ -94,9 +94,10 @@ defmodule Mix.Tasks.Eval.Cascade do
     if Keyword.has_key?(cli, :cases), do: gate_cases(results), else: gate(results)
   end
 
-  defp only_cases(corpus, nil), do: corpus
+  @doc false
+  def only_cases(corpus, nil), do: corpus
 
-  defp only_cases(corpus, names) do
+  def only_cases(corpus, names) do
     wanted = names |> String.split(",") |> Enum.map(&String.trim/1) |> MapSet.new()
     found = Enum.filter(corpus, &MapSet.member?(wanted, &1.name))
     missing = MapSet.difference(wanted, MapSet.new(found, & &1.name))
@@ -108,7 +109,8 @@ defmodule Mix.Tasks.Eval.Cascade do
     found
   end
 
-  defp gate_cases(results) do
+  @doc false
+  def gate_cases(results) do
     failures = Enum.reject(results, & &1.ok)
 
     if failures == [] do
@@ -271,16 +273,17 @@ defmodule Mix.Tasks.Eval.Cascade do
 
   # ⚠️ Transport-shaped failures are UNSCORED (the call never became an
   # answer); :isbn_not_found and :not_a_book are ANSWERS and score.
-  defp judge(%{expect_book: false}, {:error, :not_a_book}),
+  @doc false
+  def judge(%{expect_book: false}, {:error, :not_a_book}),
     do: %{ok: true, detail: "correctly not a book"}
 
-  defp judge(%{expect_book: false}, {:ok, %{resolved: books}}),
+  def judge(%{expect_book: false}, {:ok, %{resolved: books}}),
     do: %{ok: false, detail: "resolved #{length(books)} book(s) for a non-book"}
 
-  defp judge(%{expect_book: false}, {:error, :isbn_not_found}),
+  def judge(%{expect_book: false}, {:error, :isbn_not_found}),
     do: %{ok: true, detail: "no identification claimed (isbn_not_found)"}
 
-  defp judge(item, {:ok, %{resolved: books}}) do
+  def judge(item, {:ok, %{resolved: books}}) do
     isbns = Enum.flat_map(books, fn b -> Enum.map(b.editions, & &1.isbn) end)
     titles = Enum.map(books, & &1.title)
     isbn_ok = is_nil(item.expect_isbn) or item.expect_isbn in isbns
@@ -310,13 +313,13 @@ defmodule Mix.Tasks.Eval.Cascade do
     {missing == [], " titles=#{found}/#{length(expected)}#{suffix}"}
   end
 
-  defp judge(%{expect_book: true}, {:error, :not_a_book}),
+  def judge(%{expect_book: true}, {:error, :not_a_book}),
     do: %{ok: false, detail: "called a real book not_a_book"}
 
-  defp judge(%{expect_book: true}, {:error, :isbn_not_found}),
+  def judge(%{expect_book: true}, {:error, :isbn_not_found}),
     do: %{ok: false, detail: "no identification (isbn_not_found)"}
 
-  defp judge(_item, {:error, reason}),
+  def judge(_item, {:error, reason}),
     do: %{ok: false, unscored: true, detail: "transport: #{inspect(reason)}"}
 
   # proto-enum-coverage: AnalysisTier ignore ANALYSIS_TIER_OCR — an OCR-tier
