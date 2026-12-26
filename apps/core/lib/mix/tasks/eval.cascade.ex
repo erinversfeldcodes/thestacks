@@ -99,6 +99,12 @@ defmodule Mix.Tasks.Eval.Cascade do
     # NO-OP in every cascade between the seam landing and this line (compares
     # read :error and failed open). A live cascade must fetch real covers.
     Application.put_env(:core, :cover_fetcher, Stacks.Books.CoverFetcher)
+    # The cover gates and the rescue are ON in production by default; the TEST
+    # roster opts out, so a live cascade must opt back in or it measures a
+    # pipeline no deployment runs.
+    Application.put_env(:core, :cover_corroboration, true)
+    Application.put_env(:core, :cover_select, true)
+    Application.put_env(:core, :backtext_rescue, true)
     # The cascade order under test is the PRODUCTION order.
     Application.put_env(:core, :cpu_first_identification, true)
 

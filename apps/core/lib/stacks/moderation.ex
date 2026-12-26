@@ -462,7 +462,7 @@ defmodule Stacks.Moderation do
   defp blurb_opening(line), do: line |> String.split() |> Enum.take(10) |> Enum.join(" ")
 
   defp backtext_rescue_enabled? do
-    Application.get_env(:core, :backtext_rescue, System.get_env("BACKTEXT_RESCUE") == "1")
+    Application.get_env(:core, :backtext_rescue, System.get_env("BACKTEXT_RESCUE") != "0")
   end
 
   defp emit_classification(outcome) do
@@ -772,7 +772,7 @@ defmodule Stacks.Moderation do
   end
 
   defp cover_select_enabled? do
-    Application.get_env(:core, :cover_select, System.get_env("COVER_SELECT") == "1")
+    Application.get_env(:core, :cover_select, System.get_env("COVER_SELECT") != "0")
   end
 
   # The cover to corroborate against: the resolver's own `cover_image_url` when it
@@ -823,11 +823,16 @@ defmodule Stacks.Moderation do
   # points it at a no-network mock.
   defp cover_fetcher, do: Application.get_env(:core, :cover_fetcher, Stacks.Books.CoverFetcher)
 
+  # ⚖️ ON BY DEFAULT. These gates are how the shipped system is meant to
+  # behave, so the code defaults to them and an explicit value opts OUT
+  # (env "0", or app config false — the test roster does the latter). The
+  # first design delivered "1" through fly secrets, and one undeliverable
+  # flag silently reverted the preview to ungated behaviour.
   defp cover_corroboration_enabled? do
     Application.get_env(
       :core,
       :cover_corroboration,
-      System.get_env("COVER_CORROBORATION") == "1"
+      System.get_env("COVER_CORROBORATION") != "0"
     )
   end
 

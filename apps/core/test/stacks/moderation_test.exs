@@ -613,7 +613,7 @@ defmodule Stacks.ModerationTest do
       Application.put_env(:core, :cover_corroboration, true)
 
       on_exit(fn ->
-        Application.delete_env(:core, :cover_corroboration)
+        Application.put_env(:core, :cover_corroboration, false)
         Application.delete_env(:core, :mock_cover_fetch)
       end)
 
@@ -664,7 +664,7 @@ defmodule Stacks.ModerationTest do
       Application.put_env(:core, :backtext_rescue, true)
 
       on_exit(fn ->
-        Application.delete_env(:core, :backtext_rescue)
+        Application.put_env(:core, :backtext_rescue, false)
         Application.delete_env(:core, :mock_cover_fetch)
       end)
 
@@ -769,8 +769,8 @@ defmodule Stacks.ModerationTest do
       end)
     end
 
-    test "the rescue is OFF by default" do
-      Application.delete_env(:core, :backtext_rescue)
+    test "the rescue honours an explicit opt-out" do
+      Application.put_env(:core, :backtext_rescue, false)
       MockClient.put_response("read_back", {:ok, %{"title" => "The Great Gatsby"}})
 
       with_vision(empty_extract(), fn ->
@@ -790,8 +790,8 @@ defmodule Stacks.ModerationTest do
       Application.put_env(:core, :cover_select, true)
 
       on_exit(fn ->
-        Application.delete_env(:core, :cover_corroboration)
-        Application.delete_env(:core, :cover_select)
+        Application.put_env(:core, :cover_corroboration, false)
+        Application.put_env(:core, :cover_select, false)
         Application.delete_env(:core, :mock_cover_fetch)
       end)
 
@@ -871,8 +871,8 @@ defmodule Stacks.ModerationTest do
       Application.put_env(:core, :cover_select, true)
 
       on_exit(fn ->
-        Application.delete_env(:core, :cover_corroboration)
-        Application.delete_env(:core, :cover_select)
+        Application.put_env(:core, :cover_corroboration, false)
+        Application.put_env(:core, :cover_select, false)
         Application.delete_env(:core, :mock_cover_fetch)
       end)
 

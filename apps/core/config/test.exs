@@ -84,6 +84,12 @@ config :core, :vision_client, Stacks.AI.MockClient
 config :core, :validate_event_payload_contract, true
 config :core, :isbn_http_client, Stacks.Books.MockHttpClient
 config :core, :cover_fetcher, Stacks.Books.MockCoverFetcher
+# The cover gates and the back-text rescue default ON in code (prod behaviour
+# needs no delivered flag); the TEST roster opts out explicitly so every suite
+# runs on the plain pipeline unless a test puts the flag back.
+config :core, :cover_corroboration, false
+config :core, :cover_select, false
+config :core, :backtext_rescue, false
 config :core, :isbn_resolver_cache_enabled, false
 config :core, :title_search_cache_enabled, false
 
