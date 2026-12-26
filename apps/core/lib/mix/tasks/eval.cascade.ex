@@ -298,6 +298,15 @@ defmodule Mix.Tasks.Eval.Cascade do
     }
   end
 
+  def judge(%{expect_book: true}, {:error, :not_a_book}),
+    do: %{ok: false, detail: "called a real book not_a_book"}
+
+  def judge(%{expect_book: true}, {:error, :isbn_not_found}),
+    do: %{ok: false, detail: "no identification (isbn_not_found)"}
+
+  def judge(_item, {:error, reason}),
+    do: %{ok: false, unscored: true, detail: "transport: #{inspect(reason)}"}
+
   # Multi-book truth was NEVER judged here: `expect_titles` was read by
   # eval.vision alone, so a multi-book cascade case passed if ANYTHING
   # resolved — "Either/Or" displacing "The Idiot" sailed through text_clutter
@@ -312,15 +321,6 @@ defmodule Mix.Tasks.Eval.Cascade do
     suffix = if missing == [], do: "", else: " missing=#{inspect(missing)}"
     {missing == [], " titles=#{found}/#{length(expected)}#{suffix}"}
   end
-
-  def judge(%{expect_book: true}, {:error, :not_a_book}),
-    do: %{ok: false, detail: "called a real book not_a_book"}
-
-  def judge(%{expect_book: true}, {:error, :isbn_not_found}),
-    do: %{ok: false, detail: "no identification (isbn_not_found)"}
-
-  def judge(_item, {:error, reason}),
-    do: %{ok: false, unscored: true, detail: "transport: #{inspect(reason)}"}
 
   # proto-enum-coverage: AnalysisTier ignore ANALYSIS_TIER_OCR — an OCR-tier
   # ANSWER only exists when the sidecar's short-circuit is on (off everywhere;
