@@ -81,10 +81,26 @@ defmodule Stacks.Books.CandidateScorer do
   def pick_best(candidates, signals, opts) do
     floor = Keyword.get(opts, :floor, @default_floor)
 
+    # ⚖️ The affinity TIE-BREAK. Token overlap is blind to single-token
+    # edition variants: against the read "The Idiot", both "Idioten" (the
+    # same work, Norwegian edition) and "Either/Or" (a DIFFERENT work by the
+    # same author) overlap zero, score identically on the author component,
+    # and the stable sort hands the win to whichever the catalogue listed
+    # first — measured flipping between machines, and the wrong one rides
+    # the author waiver past the floor. Shared-STEM affinity breaks exactly
+    # that tie ("idiot"/"idioten" share a 5-char stem; "either" shares none)
+    # and can never change WHO passes the floor — only who wins among
+    # score-equals — which is why `mix eval.resolver` holds.
+    # ⛔ NOT Jaro: measured, jaro("the idiot","either or") = 0.64 beats
+    # jaro("the idiot","idioten") = 0.34 — whole-string letter soup ranks the
+    # WRONG work higher. Stems, not letters.
     [{best_score, _isbn, best_meta} = best | rest] =
       candidates
       |> Enum.map(fn {isbn, meta} -> {score(meta, signals, opts), isbn, meta} end)
-      |> Enum.sort_by(&elem(&1, 0), :desc)
+      |> Enum.sort_by(
+        fn {score, _isbn, meta} -> {score, title_affinity(meta, signals)} end,
+        :desc
+      )
 
     runner_up = List.first(rest)
 
@@ -218,6 +234,37 @@ defmodule Stacks.Books.CandidateScorer do
 
     if candidate_derivative? and not signal_derivative?, do: -weight, else: 0.0
   end
+
+  # Title affinity for the sort tie-break above: per signal-title token, the
+  # best shared-prefix ratio against the candidate's tokens, averaged. Zero
+  # when either side carries no title, so untitled reads keep their ordering.
+  defp title_affinity(meta, signals) do
+    sig = tokens(signals[:title] || "")
+    cand = tokens(meta[:title] || "")
+
+    if MapSet.size(sig) == 0 or MapSet.size(cand) == 0 do
+      0.0
+    else
+      sig
+      |> Enum.map(fn s -> cand |> Enum.map(&stem_affinity(s, &1)) |> Enum.max() end)
+      |> then(&(Enum.sum(&1) / length(&1)))
+    end
+  end
+
+  # Shared-prefix ratio: "idiot"/"idioten" → 5/7. A prefix shorter than four
+  # characters says nothing about shared stems, so short tokens count only on
+  # exact equality.
+  defp stem_affinity(a, a), do: 1.0
+
+  defp stem_affinity(a, b) do
+    prefix = common_prefix_len(a, b)
+    if prefix >= 4, do: prefix / max(String.length(a), String.length(b)), else: 0.0
+  end
+
+  defp common_prefix_len(a, b), do: do_prefix(String.graphemes(a), String.graphemes(b), 0)
+
+  defp do_prefix([h | ta], [h | tb], n), do: do_prefix(ta, tb, n + 1)
+  defp do_prefix(_, _, n), do: n
 
   defp normalize(nil), do: ""
 

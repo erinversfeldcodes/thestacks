@@ -482,4 +482,37 @@ defmodule Stacks.Books.CandidateScorerTest do
                CandidateScorer.pick_best([{"0812444647", junk}], signals, floor: 3.25)
     end
   end
+
+  describe "pick_best/3 — the affinity tie-break" do
+    # The regression this pins: against the read "The Idiot" (author Batuman),
+    # "Idioten" (same work, Norwegian edition) and "Either/Or" (a DIFFERENT
+    # work by the same author) both overlap zero tokens and tie on the author
+    # component — and before the tie-break, catalogue ORDER picked the winner,
+    # measured flipping between machines. The fuzzy whole-title affinity must
+    # pick the same-work edition regardless of input order.
+    @signals %{title: "The Idiot", author: "Elif Batuman"}
+    @idioten {"9788203361873", %{title: "Idioten", author: "Elif Batuman"}}
+    @either_or {"9781594634727", %{title: "Either/Or", author: "Elif Batuman"}}
+
+    test "the same-work edition wins regardless of catalogue order" do
+      for candidates <- [[@idioten, @either_or], [@either_or, @idioten]] do
+        assert {:ok, {_score, "9788203361873", %{title: "Idioten"}}, _runner_up} =
+                 CandidateScorer.pick_best(candidates, @signals)
+      end
+    end
+
+    test "a higher total score still beats a higher affinity" do
+      exact = {"9780000000001", %{title: "The Idiot", author: "Elif Batuman"}}
+
+      assert {:ok, {_score, "9780000000001", _meta}, _} =
+               CandidateScorer.pick_best([@either_or, exact, @idioten], @signals)
+    end
+
+    test "untitled reads are unaffected (affinity is zero on both sides)" do
+      signals = %{title: nil, author: "Elif Batuman", raw_text: "either or elif batuman"}
+
+      assert {:ok, {_s, "9781594634727", _m}, _} =
+               CandidateScorer.pick_best([@either_or, @idioten], signals)
+    end
+  end
 end
