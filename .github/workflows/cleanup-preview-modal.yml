@@ -1,0 +1,58 @@
+# Stops the per-run Modal apps that CI deliberately leaves behind.
+#
+# Every deploy-preview run deploys a vision+dialogue+llm triple
+# (*-ref-ci<run>) and every vision-eval run an evalgate app
+# (thestacks-vision-evalgate-ci<run>). Nothing stops them at run end ON
+# PURPOSE: a kept-up preview is driven manually the same day, and its Modal
+# apps are what serve its uploads and assistant. But left alone the pile grew
+# to 50+ deployed apps twice in one week. Nightly is the compromise: same-day
+# stacks survive for manual driving, nothing survives overnight. Stopped apps
+# at 0 tasks cost nothing — this is hygiene against workspace-limit noise
+# (the 10-GPU emails), not a spend fix.
+name: cleanup-preview-modal
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  stop-ci-apps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - name: Install Modal (pinned — match apps/vision/requirements.txt)
+        run: pip install modal==1.6.4
+      - name: Stop per-run CI apps
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          import subprocess
+          import sys
+
+          out = subprocess.run(
+              ["modal", "app", "list", "--json"],
+              capture_output=True, text=True, check=True,
+          ).stdout
+          # ONLY names a CI run minted: a trailing run-id suffix. The durable
+          # stacks (prod, branch stacks, thestacks-vision-compare) never match.
+          pat = re.compile(r"-(ref-ci|evalgate-ci)\d+$")
+          stopped, failed = 0, 0
+          for app in json.loads(out):
+              name = app.get("description", "")
+              if app.get("state") == "deployed" and pat.search(name):
+                  # --yes: without a TTY `modal app stop` prompts and aborts.
+                  rc = subprocess.run(["modal", "app", "stop", "--yes", name]).returncode
+                  if rc == 0:
+                      stopped += 1
+                  else:
+                      failed += 1
+                      print(f"FAILED: {name}", file=sys.stderr)
+          print(f"stopped: {stopped} | failed: {failed}")
+          sys.exit(1 if failed else 0)
+          PY
