@@ -143,6 +143,19 @@ E2E_FIXTURE_CASES="barcode,not_a_book,mixed_text,reversed,reversed_cutoff"
 CASCADE_RC=0
 (cd "$REPO_ROOT" &&         env MIX_ENV=test         VISION_SERVICE_URL="${VISION_SERVICE_URL}"         VISION_HMAC_SECRET="${VISION_HMAC_SECRET}"         EVAL_CASCADE_REQUIRED=1         mix eval.cascade --cases "${E2E_FIXTURE_CASES}") || CASCADE_RC=$?
 if [[ "$CASCADE_RC" -ne 0 ]]; then
+    # ⚖️ ATTRIBUTION before the verdict: identification depends on the live
+    # Google Books quota (shared by CI, previews and local evals; resets
+    # daily ~midnight Pacific). Exhausted, the resolver runs OL-only — doc
+    # sets go thin and exactly this gate's cases degrade (measured: the
+    # Idiot/Either-Or displacement). That red is HONEST (prod degrades the
+    # same way that day) but it is an ENVIRONMENTAL failure, not this PR's —
+    # so the log must say which one it is.
+    gb_probe="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10         "https://www.googleapis.com/books/v1/volumes?q=isbn:9780156001311${GOOGLE_BOOKS_API_KEY:+&key=${GOOGLE_BOOKS_API_KEY}}")" || gb_probe="000"
+    if [[ "$gb_probe" == "429" ]]; then
+        echo "NOTE eval-gate: Google Books quota is EXHAUSTED (HTTP 429) — the failure above" >&2
+        echo "     is likely environmental (OL-only doc sets), not this change. Re-run after" >&2
+        echo "     the daily quota reset, or raise the quota in the Google console." >&2
+    fi
     echo "FAIL eval-gate: an E2E upload fixture is NOT correctly identified by the full cascade" >&2
     exit "$CASCADE_RC"
 fi
