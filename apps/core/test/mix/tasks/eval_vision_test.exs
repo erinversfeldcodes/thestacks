@@ -771,6 +771,42 @@ defmodule Mix.Tasks.Eval.VisionTest do
     end
   end
 
+  describe "E2E upload fixtures are eval-gated" do
+    # The live-upload E2E (upload.spec.ts) drives real images through the
+    # deployed pipeline; when one is not recognisable the spec fails after a
+    # full preview deploy — the most expensive place to learn it. The eval is
+    # the cheap upstream gate, so EVERY image that spec uploads must be a
+    # corpus entry; the vision-eval job then proves recognisability per push.
+    # This test enforces only the MEMBERSHIP — the recognising is the live
+    # eval's job, not a unit test's.
+    test "every image upload.spec.ts uploads has a corpus entry" do
+      spec_path =
+        Path.join([__DIR__, "..", "..", "..", "..", "..", "e2e", "tests", "upload.spec.ts"])
+        |> Path.expand()
+
+      spec = File.read!(spec_path)
+
+      fixtures =
+        ~r{images/([\w.-]+\.(?:jpe?g|png))}i
+        |> Regex.scan(spec)
+        |> Enum.map(fn [_, file] -> String.downcase(file) end)
+        |> Enum.uniq()
+
+      assert fixtures != [], "no image uploads found in #{spec_path} — the regex went stale"
+
+      corpus_path = Path.join(Application.app_dir(:core), "priv/eval/vision_corpus.exs")
+      {corpus, _} = Code.eval_file(corpus_path)
+      corpus_files = MapSet.new(corpus, &String.downcase(Path.basename(&1.path)))
+
+      missing = Enum.reject(fixtures, &MapSet.member?(corpus_files, &1))
+
+      assert missing == [],
+             "upload.spec.ts uploads image(s) with NO eval-corpus entry — the eval is " <>
+               "the recognisability pre-gate, so add them to vision_corpus.exs first: " <>
+               inspect(missing)
+    end
+  end
+
   describe "running one stratum" do
     setup do
       path = Path.join(Application.app_dir(:core), "priv/eval/vision_corpus.exs")

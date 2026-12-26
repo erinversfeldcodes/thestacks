@@ -92,6 +92,13 @@
     stratum: :text_clutter,
     expect_book: true,
     expect_isbn: nil,
+    # ⚠️ DELIBERATELY FOUR, not the five upload.spec.ts asserts. The Levy line
+    # names TWO books ("Things I Don't Want to Know OR The Cost of Living") and
+    # the E2E demands both; the eval anchors on four because the fused-line
+    # DOUBLE-read is the measured 4B instability (titles=4/5 on a live probe,
+    # strict all-found rule) — demanding it here would make this gate case
+    # flaky, and a gate that cries wolf gets ignored. The E2E keeps the
+    # stricter bar, where retries and fresh reads exist.
     expect_titles: ["The Kite Runner", "Klara and the Sun", "The Idiot", "The Cost of Living"],
     provenance: %{photographer: "owner", captured: "2026-08-19", source: :owned},
     notes:
