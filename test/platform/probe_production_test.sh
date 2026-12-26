@@ -38,8 +38,21 @@ PROBE="$REPO_ROOT/scripts/probe-production.sh"
 MOCK_SERVER="$REPO_ROOT/test/fixtures/probes/mock_server.py"
 
 _next_port() {
-    # shellcheck disable=SC2004
-    echo $((40000 + RANDOM % 10000))
+    # A blind random port occasionally lands on one already bound (a CI runner
+    # shares its ephemeral range) — the mock then dies on Errno 98 and the
+    # whole suite reports "mock did not start" (run 51961680663). Probe for a
+    # free one; the race window between check and bind remains, but shrinks
+    # from "whatever RANDOM hits" to microseconds.
+    local p
+    for _ in $(seq 1 20); do
+        # shellcheck disable=SC2004
+        p=$((40000 + RANDOM % 10000))
+        if ! nc -z 127.0.0.1 "$p" 2>/dev/null; then
+            echo "$p"
+            return 0
+        fi
+    done
+    echo "$p"
 }
 
 _start_mock() {
