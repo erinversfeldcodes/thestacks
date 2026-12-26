@@ -694,7 +694,10 @@ defmodule Stacks.Moderation do
   end
 
   defp corroborated_verdict(candidate, isbn, metadata, idx, context) do
-    case compare_photo_result(isbn, metadata, context) do
+    result = compare_photo_result(isbn, metadata, context)
+    Logger.info("Moderation: cover corroboration isbn=#{isbn} verdict=#{result}")
+
+    case result do
       :same ->
         {:store, isbn, metadata}
 
@@ -804,16 +807,34 @@ defmodule Stacks.Moderation do
   rescue
     # Defence-in-depth: a cover fault must NEVER crash the hard gate or reject
     # a real book. Any raise reads as an infra error, which fails open.
-    _ -> :error
+    e ->
+      Logger.warning("Moderation: cover compare FAIL-OPEN via raise: #{Exception.message(e)}")
+      :error
   end
 
+  # Fail-open is the right verdict and the WRONG silence: a preview ran the
+  # whole E2E suite with every compare dying invisibly, and nothing in any
+  # log said which leg. Each leg logs its own failure (host only — never the
+  # full URL, never image bytes).
   defp compare_photo_to_url(url, context) do
-    with {:ok, cover_b64} <- fetch_cover_b64(url),
-         {:ok, same_book?} <- AIClient.compare_covers(context[:image_b64], cover_b64) do
-      if same_book?, do: :same, else: :different
-    else
-      _ -> :error
+    case fetch_cover_b64(url) do
+      {:ok, cover_b64} -> vlm_compare(cover_b64, context)
+      other -> log_fail_open("cover fetch", url, other)
     end
+  end
+
+  defp vlm_compare(cover_b64, context) do
+    case AIClient.compare_covers(context[:image_b64], cover_b64) do
+      {:ok, true} -> :same
+      {:ok, false} -> :different
+      other -> log_fail_open("VLM compare", nil, other)
+    end
+  end
+
+  defp log_fail_open(leg, url, reason) do
+    host = if url, do: " host=#{URI.parse(url).host}", else: ""
+    Logger.warning("Moderation: cover compare FAIL-OPEN at #{leg}#{host}: #{inspect(reason)}")
+    :error
   end
 
   defp fetch_cover_b64(url), do: cover_fetcher().fetch_b64(url)

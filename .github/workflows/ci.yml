@@ -1604,6 +1604,16 @@ jobs:
             E2E_EXPECT_RATE_LIMITING=1 E2E_EXPECT_EMAIL_DELIVERY=1 \
             E2E_EXPECT_ABSENT_COST_LINE=1 \
             GRAFANA_URL="${GRAFANA_URL}" BASE_URL="${CORE_URL}" scripts/test-e2e.sh
+      - name: Dump preview core moderation logs on failure
+        if: ${{ failure() }}
+        run: |
+          # The cover gates FAIL OPEN by design, which means a preview where
+          # every compare dies looks exactly like a preview where none fired —
+          # unless the core's own log says which leg failed. `fly logs` has no
+          # historical fetch, but its backfill-then-tail window still covers
+          # the upload specs, which run at the end of the suite. Filtered to
+          # the moderation pipeline so the job log stays readable.
+          (fly logs --app "${PREVIEW_CORE_APP}" 2>&1 & FLY_PID=$!; sleep 25; kill "${FLY_PID}" 2>/dev/null || true)             | grep -E "Moderation:" | tail -150 || true
       - name: E2E repeatability (two identical runs must agree)
         if: ${{ !cancelled() }}
         run: |
