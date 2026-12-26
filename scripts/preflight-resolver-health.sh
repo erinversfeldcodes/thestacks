@@ -29,9 +29,17 @@ ol_fetch_with_retry() {
 
 check_open_library_search_endpoint() {
   local url="https://openlibrary.org/search.json?title=the+great+gatsby&fields=key,title,isbn&limit=1"
-  local response body http_code doc_count
-  response="$(fetch_with_code "${url}")"
-  http_code="${response##*$'\n'}"
+  local response body http_code doc_count attempt
+  # Retry like the ISBN check below does (ol_fetch_with_retry): a single
+  # connection blip read as HTTP 000 aborted a whole preview deploy while the
+  # ISBN check three lines later was riding out the same blip on its retries.
+  # Sustained outage still fails after three attempts, which is the point.
+  for attempt in 1 2 3; do
+    response="$(fetch_with_code "${url}")"
+    http_code="${response##*$'\n'}"
+    [[ "${http_code}" == "200" ]] && break
+    [[ "${attempt}" -lt 3 ]] && sleep 3
+  done
   body="${response%$'\n'*}"
 
   if [[ "${http_code}" != "200" ]]; then
