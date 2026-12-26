@@ -38,7 +38,7 @@ defmodule Mix.Tasks.Eval.Cascade do
   alias Ecto.Adapters.SQL.Sandbox
   alias Mix.Tasks.Eval.Vision, as: VisionEval
 
-  @switches [corpus: :string, stratum: :string]
+  @switches [corpus: :string, stratum: :string, cases: :string]
   @reference_path "priv/eval/vision_baseline_7b_reference.json"
 
   # The ruling's named concessions: tolerated below the reference until the
@@ -80,12 +80,47 @@ defmodule Mix.Tasks.Eval.Cascade do
       |> Keyword.get(:corpus)
       |> VisionEval.load_corpus()
       |> VisionEval.only_stratum(Keyword.get(cli, :stratum))
+      |> only_cases(Keyword.get(cli, :cases))
 
     collector = start_collector()
     results = Enum.map(corpus, &score_case(&1, collector))
 
     report(results)
-    gate(results)
+
+    # --cases is the E2E-fixture pre-gate: a handful of named MUST-PASS cases,
+    # where the stratum-vs-reference comparison is meaningless. Every selected
+    # case passes or the gate fails — including unscored (a transport fault is
+    # not a pass).
+    if Keyword.has_key?(cli, :cases), do: gate_cases(results), else: gate(results)
+  end
+
+  defp only_cases(corpus, nil), do: corpus
+
+  defp only_cases(corpus, names) do
+    wanted = names |> String.split(",") |> Enum.map(&String.trim/1) |> MapSet.new()
+    found = Enum.filter(corpus, &MapSet.member?(wanted, &1.name))
+    missing = MapSet.difference(wanted, MapSet.new(found, & &1.name))
+
+    if MapSet.size(missing) > 0 do
+      Mix.raise("eval.cascade: unknown case(s): #{Enum.join(Enum.sort(missing), ", ")}")
+    end
+
+    found
+  end
+
+  defp gate_cases(results) do
+    failures = Enum.reject(results, & &1.ok)
+
+    if failures == [] do
+      Mix.shell().info("\nall #{length(results)} selected case(s) identified correctly")
+    else
+      lines =
+        Enum.map_join(failures, "\n  ", fn r ->
+          "#{r.name}: #{Map.get(r, :detail, "unscored (#{inspect(Map.get(r, :via))})")}"
+        end)
+
+      Mix.raise("eval.cascade: #{length(failures)} selected case(s) FAILED:\n  #{lines}")
+    end
   end
 
   # ⚖️ Exactly the two seams the cascade needs live. The roster memoranda in
@@ -250,13 +285,29 @@ defmodule Mix.Tasks.Eval.Cascade do
     titles = Enum.map(books, & &1.title)
     isbn_ok = is_nil(item.expect_isbn) or item.expect_isbn in isbns
     title_ok = VisionEval.identity_ok?(Map.get(item, :expect_title), titles)
+    {multi_ok, multi_detail} = judge_expected_titles(Map.get(item, :expect_titles), titles)
 
     %{
-      ok: isbn_ok and title_ok,
+      ok: isbn_ok and title_ok and multi_ok,
       detail:
-        "resolved=#{inspect(Enum.take(titles, 2))} isbns=#{inspect(Enum.take(isbns, 3))}" <>
-          " isbn_ok=#{isbn_ok} title_ok=#{title_ok}"
+        "resolved=#{inspect(Enum.take(titles, 5))} isbns=#{inspect(Enum.take(isbns, 3))}" <>
+          " isbn_ok=#{isbn_ok} title_ok=#{title_ok}" <> multi_detail
     }
+  end
+
+  # Multi-book truth was NEVER judged here: `expect_titles` was read by
+  # eval.vision alone, so a multi-book cascade case passed if ANYTHING
+  # resolved — "Either/Or" displacing "The Idiot" sailed through text_clutter
+  # 1/1. Every expected title must be among the resolved titles (an entry may
+  # list edition-title alternates; see identity_ok?/2).
+  defp judge_expected_titles(nil, _titles), do: {true, ""}
+  defp judge_expected_titles([], _titles), do: {true, ""}
+
+  defp judge_expected_titles(expected, titles) do
+    missing = Enum.reject(expected, &VisionEval.identity_ok?(&1, titles))
+    found = length(expected) - length(missing)
+    suffix = if missing == [], do: "", else: " missing=#{inspect(missing)}"
+    {missing == [], " titles=#{found}/#{length(expected)}#{suffix}"}
   end
 
   defp judge(%{expect_book: true}, {:error, :not_a_book}),

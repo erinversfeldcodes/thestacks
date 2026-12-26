@@ -319,6 +319,13 @@ defmodule Mix.Tasks.Eval.Vision do
   def identity_ok?(nil, _returned), do: true
   def identity_ok?("", _returned), do: true
 
+  # An expected identity may carry ALTERNATES (a list): the catalogue sometimes
+  # surfaces the same WORK under another edition's title ("Idioten" for Elif
+  # Batuman's "The Idiot"), and a truth set must not fail the correct work over
+  # the catalogue's choice of edition. Any one alternate matching is a match.
+  def identity_ok?(alternates, returned) when is_list(alternates),
+    do: Enum.any?(alternates, &identity_ok?(&1, returned))
+
   def identity_ok?(expected, returned) do
     want = normalise_identity(expected)
 

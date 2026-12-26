@@ -99,7 +99,22 @@
     # strict all-found rule) — demanding it here would make this gate case
     # flaky, and a gate that cries wolf gets ignored. The E2E keeps the
     # stricter bar, where retries and fresh reads exist.
-    expect_titles: ["The Kite Runner", "Klara and the Sun", "The Idiot", "The Cost of Living"],
+    # "The Idiot" lists an alternate: the catalogue often surfaces Batuman's
+    # work under its Norwegian edition title "Idioten" — same work, different
+    # edition, and the truth set must not fail a correct identification on
+    # the catalogue's choice of edition.
+    # Two entries carry edition/catalogue alternates: the catalogue surfaces
+    # Batuman's work under its Norwegian edition title ("Idioten"), and Kite
+    # Runner inside a compilation whose slash-list drops the article
+    # ("Complete Khaled Hosseini (… / Kite Runner / …)") — upload.spec.ts
+    # anchors the article-less "Kite Runner" for the same reason. A truth set
+    # must not fail a correct identification on the catalogue's phrasing.
+    expect_titles: [
+      ["The Kite Runner", "Kite Runner"],
+      "Klara and the Sun",
+      ["The Idiot", "Idioten"],
+      "The Cost of Living"
+    ],
     provenance: %{photographer: "owner", captured: "2026-08-19", source: :owned},
     notes:
       "Competing text in frame. Tests that the model picks the book rather than the loudest string."

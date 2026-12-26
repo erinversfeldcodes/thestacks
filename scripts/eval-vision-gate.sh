@@ -130,3 +130,20 @@ if [[ "$EVAL_RC" -ne 0 ]]; then
     exit "$EVAL_RC"
 fi
 echo "PASS eval-gate: no stratum regressed against the recorded baseline"
+
+echo "==> Scoring the E2E upload fixtures through the FULL cascade (identification, not reads)..."
+# The read eval above proves the model can READ these images; the E2E then
+# failed on IDENTIFICATION — resolution crowning the wrong work — which only
+# eval.cascade judges. These five named cases are the exact images
+# upload.spec.ts drives, so a pipeline that cannot identify them fails HERE,
+# not after a full preview deploy. MIX_ENV=test is the cascade's requirement
+# (the SQL sandbox leaves no rows behind); its DB rides the same service.
+E2E_FIXTURE_CASES="barcode,not_a_book,mixed_text,reversed,reversed_cutoff"
+(cd "$REPO_ROOT" && env MIX_ENV=test mix ecto.create --quiet     && env MIX_ENV=test mix ecto.migrate --quiet)
+CASCADE_RC=0
+(cd "$REPO_ROOT" &&         env MIX_ENV=test         VISION_SERVICE_URL="${VISION_SERVICE_URL}"         VISION_HMAC_SECRET="${VISION_HMAC_SECRET}"         EVAL_CASCADE_REQUIRED=1         mix eval.cascade --cases "${E2E_FIXTURE_CASES}") || CASCADE_RC=$?
+if [[ "$CASCADE_RC" -ne 0 ]]; then
+    echo "FAIL eval-gate: an E2E upload fixture is NOT correctly identified by the full cascade" >&2
+    exit "$CASCADE_RC"
+fi
+echo "PASS eval-gate: every E2E upload fixture identified correctly end-to-end"

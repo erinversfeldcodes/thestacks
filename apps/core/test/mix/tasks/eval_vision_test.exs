@@ -771,6 +771,17 @@ defmodule Mix.Tasks.Eval.VisionTest do
     end
   end
 
+  describe "identity alternates" do
+    # An expect_titles entry may list edition/catalogue alternates (e.g.
+    # "Idioten" for Batuman's "The Idiot"); any one matching is a match, and
+    # none matching is a miss.
+    test "a list entry matches when any alternate matches" do
+      assert Vision.identity_ok?(["The Idiot", "Idioten"], ["Idioten"])
+      assert Vision.identity_ok?(["The Idiot", "Idioten"], ["The Idiot: A Novel"])
+      refute Vision.identity_ok?(["The Idiot", "Idioten"], ["Either/Or"])
+    end
+  end
+
   describe "E2E upload fixtures are eval-gated" do
     # The live-upload E2E (upload.spec.ts) drives real images through the
     # deployed pipeline; when one is not recognisable the spec fails after a
