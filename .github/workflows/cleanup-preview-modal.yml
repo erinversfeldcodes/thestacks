@@ -1,14 +1,16 @@
-# Stops the per-run Modal apps that CI deliberately leaves behind.
+# The BACKSTOP for per-run Modal apps, not the primary teardown.
 #
 # Every deploy-preview run deploys a vision+dialogue+llm triple
 # (*-ref-ci<run>) and every vision-eval run an evalgate app
-# (thestacks-vision-evalgate-ci<run>). Nothing stops them at run end ON
-# PURPOSE: a kept-up preview is driven manually the same day, and its Modal
-# apps are what serve its uploads and assistant. But left alone the pile grew
-# to 50+ deployed apps twice in one week. Nightly is the compromise: same-day
-# stacks survive for manual driving, nothing survives overnight. Stopped apps
-# at 0 tasks cost nothing — this is hygiene against workspace-limit noise
-# (the 10-GPU emails), not a spend fix.
+# (thestacks-vision-evalgate-ci<run>). The primary teardown is the run
+# itself: deploy-preview's always() "Cleanup preview stack" step stops the
+# triple (scripts/cleanup-preview.sh), and the eval gate's exit trap stops
+# its app. This sweep catches what those cannot: a cancelled run or lost
+# runner whose always() never ran, a trap that failed, and manually deployed
+# suffixed stacks. Before the primary teardown worked (the stops lacked
+# --yes and only covered one app of three), the pile grew to 50+ deployed
+# apps twice in one week. Stopped apps at 0 tasks cost nothing — this is
+# hygiene against workspace-limit noise (the 10-GPU emails), not a spend fix.
 name: cleanup-preview-modal
 on:
   schedule:
