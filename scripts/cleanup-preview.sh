@@ -60,6 +60,8 @@ CORE_APP="${PREVIEW_CORE_APP}"
 SCRAPER_APP="${PREVIEW_SCRAPER_APP}"
 SEARXNG_APP="${PREVIEW_SEARXNG_APP}"
 MODAL_APP="${PREVIEW_MODAL_APP}"
+MODAL_DIALOGUE_APP="${PREVIEW_MODAL_DIALOGUE_APP}"
+MODAL_LLM_APP="${PREVIEW_MODAL_LLM_APP}"
 VM_APP="${PREVIEW_VM_APP}"
 GRAFANA_APP="${PREVIEW_GRAFANA_APP}"
 
@@ -105,11 +107,6 @@ else
 fi
 
 if [[ -n "${MODAL_TOKEN_ID:-}" ]] && [[ -n "${MODAL_TOKEN_SECRET:-}" ]] && command -v python3 &>/dev/null; then
-    MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}" \
-        python3 -m modal app stop "${MODAL_APP}" 2>/dev/null \
-        && echo "    Modal app ${MODAL_APP} stopped." \
-        || modal_stop_failed=1
-
     # ⛔ "not found (already gone)" USED TO BE PRINTED HERE unconditionally, and
     # it was a lie in the one case that mattered.
     #
@@ -119,31 +116,52 @@ if [[ -n "${MODAL_TOKEN_ID:-}" ]] && [[ -n "${MODAL_TOKEN_SECRET:-}" ]] && comma
     # cleaned up while stopping nothing. 24 orphaned vision apps accumulated,
     # the oldest from 20 July, and only a hand-run `modal app list` found them.
     #
-    # So the two cases are now distinguished before anything is claimed.
-    if [[ "${modal_stop_failed:-0}" == "1" ]]; then
-        if ! python3 -m modal --version >/dev/null 2>&1; then
-            # ⚠️ `SKIP_VISION` is the one case where a missing modal is correct
-            # rather than a misconfiguration: it is the flag that says "do not
-            # deploy the vision app", and CLAUDE.md records that it exists
-            # precisely to drop the modal dependency. There is then no Modal app
-            # for this branch to stop, so refusing would block every core-only
-            # preview deploy — which it did, once, immediately after this
-            # refusal was added.
-            if [[ -n "${SKIP_VISION:-}" ]]; then
-                echo "    SKIP: SKIP_VISION is set and modal is unavailable here — no vision app"
-                echo "          was deployed for this branch, so there is none to stop."
-            else
-                echo "FAIL cleanup: the modal CLI is not available to this python3, so no Modal" >&2
-                echo "       app was stopped." >&2
-                echo "       This is a refusal, not a pass — 'already gone' cannot be" >&2
-                echo "       distinguished from 'never tried' without it. Install it (CI does:" >&2
-                echo "       pip install modal), or pass SKIP_VISION=1 if this branch has no" >&2
-                echo "       vision app." >&2
-                exit 1
-            fi
+    # The lie then came back through a SECOND path: `modal app stop` without
+    # `--yes` PROMPTS, aborts in a non-TTY, and the abort — stderr swallowed —
+    # fell into the same "already gone" message. Every CI cleanup "succeeded"
+    # while stopping nothing, and only the dialogue/llm/vision triples piling
+    # up in the workspace said otherwise. So: the CLI check comes FIRST, every
+    # stop carries --yes, and a failed stop is reported as a FAILURE with the
+    # CLI's own words — never as absence.
+    if ! python3 -m modal --version >/dev/null 2>&1; then
+        # ⚠️ `SKIP_VISION` is the one case where a missing modal is correct
+        # rather than a misconfiguration: it is the flag that says "do not
+        # deploy the vision app", and CLAUDE.md records that it exists
+        # precisely to drop the modal dependency. There is then no Modal app
+        # for this branch to stop, so refusing would block every core-only
+        # preview deploy — which it did, once, immediately after this
+        # refusal was added.
+        if [[ -n "${SKIP_VISION:-}" ]]; then
+            echo "    SKIP: SKIP_VISION is set and modal is unavailable here — no vision app"
+            echo "          was deployed for this branch, so there is none to stop."
         else
-            echo "    Modal app ${MODAL_APP} not found (already gone)."
+            echo "FAIL cleanup: the modal CLI is not available to this python3, so no Modal" >&2
+            echo "       app was stopped." >&2
+            echo "       This is a refusal, not a pass — 'already gone' cannot be" >&2
+            echo "       distinguished from 'never tried' without it. Install it (CI does:" >&2
+            echo "       pip install modal), or pass SKIP_VISION=1 if this branch has no" >&2
+            echo "       vision app." >&2
+            exit 1
         fi
+    else
+        # The preview's Modal footprint is a TRIPLE (vision + dialogue + llm),
+        # not one app — stopping only the vision app leaked the other two per
+        # preview, in multiples of three.
+        modal_stop_failed=0
+        for modal_app in "${MODAL_APP}" "${MODAL_DIALOGUE_APP}" "${MODAL_LLM_APP}"; do
+            out="$(MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}"                 python3 -m modal app stop --yes "${modal_app}" 2>&1)"                 && { echo "    Modal app ${modal_app} stopped."; continue; }
+            # Measured wording: a missing app exits 1 with "No App with name
+            # '<x>' found in the '<env>' environment." (an already-stopped app
+            # exits 0 and lands in the success branch above).
+            if grep -qiE "no app with name|not found|could not find" <<<"${out}"; then
+                echo "    Modal app ${modal_app} not found (already gone)."
+            else
+                echo "FAIL cleanup: could not stop Modal app ${modal_app}:" >&2
+                tail -3 <<<"${out}" >&2
+                modal_stop_failed=1
+            fi
+        done
+        [[ "${modal_stop_failed}" == "1" ]] && exit 1
     fi
 else
     echo "    SKIP: MODAL_TOKEN_ID not set — skipping Modal cleanup."
