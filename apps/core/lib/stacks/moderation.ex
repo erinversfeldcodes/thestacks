@@ -865,13 +865,15 @@ defmodule Stacks.Moderation do
     case AIClient.compare_covers(context[:image_b64], cover_b64) do
       {:ok, true} -> :same
       {:ok, false} -> :different
-      other -> log_fail_open("VLM compare", nil, other)
+      other -> log_fail_open("VLM compare", other)
     end
   end
 
-  defp log_fail_open(leg, url, reason) do
-    host = if url, do: " host=#{URI.parse(url).host}", else: ""
-    Logger.warning("Moderation: cover compare FAIL-OPEN at #{leg}#{host}: #{inspect(reason)}")
+  # Only the VLM leg fails OPEN now — a failed cover fetch tries the next
+  # source and exhaustion is :no_cover (see compare_photo_via), so this
+  # logger lost its url parameter along with its other caller.
+  defp log_fail_open(leg, reason) do
+    Logger.warning("Moderation: cover compare FAIL-OPEN at #{leg}: #{inspect(reason)}")
     :error
   end
 
