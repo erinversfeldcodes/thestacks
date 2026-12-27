@@ -647,13 +647,47 @@ defmodule Stacks.ModerationTest do
       end)
     end
 
-    test "fails open (keeps the book) when the cover cannot be fetched" do
-      # :mock_cover_fetch unset -> the fetcher errors -> corroboration fails open,
-      # so an infra fault never costs a reader a real identification.
+    test "keeps the book when no cover can be fetched from any source" do
+      # :mock_cover_fetch unset -> every source's fetch errors -> the verdict
+      # is :no_cover (NOT :error — exhausting sources is an answer, not an
+      # infra fault), and the no-cover fallback keeps the identification, so
+      # a cover-less environment never costs a reader a real book.
       MockClient.put_response("compare", {:ok, %{"same_book" => false}})
 
       with_vision(title_only_candidate(), fn ->
         assert {:ok, %{resolved: [_book]}} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "the keyless OL cover source arbitrates when the catalogues offer nothing" do
+      # The discriminating pin for multi-source covers: metadata and GB give
+      # no cover (the Fly-preview condition — one dead catalogue used to
+      # read :error and FAIL OPEN past the gate), but covers.openlibrary.org
+      # answers by ISBN alone. A cover that denies the book must now REJECT
+      # where the old single-source gate silently stored it.
+      Application.put_env(:core, :mock_cover_fetch, %{
+        "/b/isbn/" => {:ok, Base.encode64("DIFF-ol-keyless-cover")}
+      })
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{image_b64: @test_image_b64})
+      end)
+    end
+
+    test "a dead primary source falls through to the next instead of failing open" do
+      # First source (the metadata's /b/id/123 cover) dies on fetch — the
+      # quota/egress shape — and the keyless /b/isbn source still answers;
+      # its verdict GOVERNS. The old behaviour read the dead fetch as
+      # :error and stored unexamined.
+      Application.put_env(:core, :mock_cover_fetch, %{
+        "123-L" => {:error, :econnrefused},
+        "/b/isbn/" => {:ok, Base.encode64("DIFF-ol-keyless-cover")}
+      })
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:error, :isbn_not_found} =
                  Moderation.run_pipeline(%{image_b64: @test_image_b64})
       end)
     end

@@ -796,8 +796,20 @@ defmodule Stacks.Moderation do
   # (cached, fused) and returns the cover when either catalogue has one — which
   # is what gives the gate a cover to judge. When neither does, there is no
   # cover anywhere and corroboration fails open rather than guessing.
-  defp cover_url_for(isbn, metadata) do
-    metadata_cover(metadata) || resolved_cover(isbn)
+  defp cover_urls_for(isbn, metadata) do
+    # ⚖️ MULTI-SOURCE, because the single GB source self-disabled the whole
+    # cover machinery in any environment where Google Books is unreachable
+    # (quota, Fly-egress filtering, a blown fuse): no URL meant :no_cover and
+    # a failed FETCH meant :error → fail-open → the select walk never ran.
+    # covers.openlibrary.org is keyless, ISBN-addressed, and 404s on a
+    # missing cover (`default=false`), so it stays a truthful source.
+    [
+      metadata_cover(metadata),
+      resolved_cover(isbn),
+      "https://covers.openlibrary.org/b/isbn/#{isbn}-L.jpg?default=false"
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.uniq()
   end
 
   defp metadata_cover(metadata) when is_map(metadata),
@@ -811,10 +823,7 @@ defmodule Stacks.Moderation do
   defp present(_), do: nil
 
   defp compare_photo_result(isbn, metadata, context) do
-    case cover_url_for(isbn, metadata) do
-      nil -> :no_cover
-      url -> compare_photo_to_url(url, context)
-    end
+    compare_photo_via(cover_urls_for(isbn, metadata), context)
   rescue
     # Defence-in-depth: a cover fault must NEVER crash the hard gate or reject
     # a real book. Any raise reads as an infra error, which fails open.
@@ -827,10 +836,28 @@ defmodule Stacks.Moderation do
   # whole E2E suite with every compare dying invisibly, and nothing in any
   # log said which leg. Each leg logs its own failure (host only — never the
   # full URL, never image bytes).
-  defp compare_photo_to_url(url, context) do
+  #
+  # ⚖️ A failed cover FETCH is "try the next source", and exhausting the
+  # sources is :no_cover — NOT :error. :error fails open (store unexamined),
+  # which turned one dead catalogue into the select walk never running;
+  # :no_cover is what hands the single-book case to the walk, where the
+  # alternates get their own covers from the surviving sources. :error is
+  # reserved for the VLM call itself failing, where a wrong fail-closed
+  # verdict could reject a real book.
+  defp compare_photo_via([], _context), do: :no_cover
+
+  defp compare_photo_via([url | rest], context) do
     case fetch_cover_b64(url) do
-      {:ok, cover_b64} -> vlm_compare(cover_b64, context)
-      other -> log_fail_open("cover fetch", url, other)
+      {:ok, cover_b64} ->
+        vlm_compare(cover_b64, context)
+
+      other ->
+        Logger.info(
+          "Moderation: cover fetch failed host=#{URI.parse(url).host} " <>
+            "(#{inspect(other)}) — trying the next source (#{length(rest)} left)"
+        )
+
+        compare_photo_via(rest, context)
     end
   end
 
