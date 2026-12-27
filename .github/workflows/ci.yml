@@ -1588,6 +1588,11 @@ jobs:
           # failure-dump step reads: preview machines auto-stop after the
           # last request and `fly logs` serves no backfill from a stopped
           # machine, so only a concurrent tail captures the upload specs.
+          # ⚠️ PREVIEW_CORE_APP is NOT in the job env (only CORE_URL is
+          # persisted) — the first tail ran `fly logs --app ""` and captured
+          # one error line. Derive the name like every sibling step does.
+          source scripts/lib/preview-names.sh
+          derive_preview_names "${GITHUB_HEAD_REF:-preview}"
           fly logs --app "${PREVIEW_CORE_APP}" > /tmp/preview-core-logs.txt 2>&1 &
           FLY_LOGS_PID=$!
           trap 'kill "${KEEPALIVE_PID}" "${FLY_LOGS_PID}" 2>/dev/null || true' EXIT
@@ -1619,12 +1624,18 @@ jobs:
           # The cover gates FAIL OPEN by design, which means a preview where
           # every compare dies looks exactly like a preview where none fired —
           # unless the core's own log says which leg failed. The E2E step
-          # tailed the logs into this file for the whole suite: preview
-          # machines auto-stop right after the last request and a stopped
-          # machine serves no backfill, so tailing after the fact captures
-          # silence (measured: the first post-failure dump came back empty).
-          grep -E "Moderation:" /tmp/preview-core-logs.txt | tail -150 \
-            || echo "(no Moderation: lines captured — the tail died or the pipeline never logged)"
+          # tailed the logs into this file for the whole suite. Three outcomes,
+          # all of them LOUD (the first version's `grep | tail || echo`
+          # fallback was dead code — a pipeline exits with tail's 0 — and an
+          # empty capture printed exactly nothing):
+          if [[ ! -s /tmp/preview-core-logs.txt ]]; then
+            echo "(log capture file is EMPTY or absent — the tail never wrote; check the E2E step)"
+          elif ! grep -qE "Moderation:" /tmp/preview-core-logs.txt; then
+            echo "(captured $(wc -l < /tmp/preview-core-logs.txt) log lines but NO Moderation: lines — last 20 for diagnosis:)"
+            tail -20 /tmp/preview-core-logs.txt
+          else
+            grep -E "Moderation:" /tmp/preview-core-logs.txt | tail -150
+          fi
       - name: E2E repeatability (two identical runs must agree)
         if: ${{ !cancelled() }}
         run: |
