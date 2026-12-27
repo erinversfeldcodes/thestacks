@@ -104,13 +104,36 @@ defmodule Stacks.Books.CandidateScorer do
 
     runner_up = List.first(rest)
 
-    if best_score >= floor or author_match?(best_meta, signals) or
+    if best_score >= floor or author_waiver?(best_meta, signals) or
          title_read_in_full?(best_meta, signals) do
       {:ok, best, runner_up}
     else
       {:floored, best, runner_up}
     end
   end
+
+  # ⚖️ An author match may waive a LOW title score — never a ZERO one when a
+  # title was read. The waiver exists for noisy reads ("Eras History" for
+  # "Erasing History": shared stems keep affinity above zero). But a read
+  # title with NO stem affinity to the candidate ("The Idiot" vs "Either/Or")
+  # is a coin flip on work identity that an author match cannot call — the
+  # same author wrote both. Worse, the search ladder HALTS on the first
+  # accepted hit, so a zero-affinity waiver from an early noisy query variant
+  # PREEMPTED the cleaner variants that return the right work (measured: the
+  # runner resolved "Either/Or" for "The Idiot" while the plain
+  # title+surname query, never reached, returns Batuman's Idiot directly).
+  # Denied, the variant reads :not_found and the ladder continues. A nil
+  # title signal keeps the unconditional waiver: with nothing read there is
+  # no affinity to demand, and the bag-of-words path has its own stricter
+  # waiver (title_read_in_full?).
+  defp author_waiver?(best_meta, signals) do
+    author_match?(best_meta, signals) and
+      (blank_signal?(signals[:title]) or title_affinity(best_meta, signals) > 0.0)
+  end
+
+  defp blank_signal?(nil), do: true
+  defp blank_signal?(s) when is_binary(s), do: String.trim(s) == ""
+  defp blank_signal?(_), do: false
 
   # ⬛ THE BAG-OF-WORDS ACCEPTANCE. A raw-text-only read (no title line was
   # picked out) can never reach the floor arithmetically: with nil title and

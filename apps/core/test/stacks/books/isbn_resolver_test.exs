@@ -870,7 +870,12 @@ defmodule Stacks.Books.ISBNResolverTest do
       assert log =~ "floored"
     end
 
-    test "the floor is waived when the candidate has author corroboration" do
+    # ⚖️ CONTRACT CHANGE (was: waived unconditionally). A zero-affinity
+    # author-only acceptance HALTS the query-variant ladder, preempting the
+    # cleaner queries that find the right work — measured as "Either/Or"
+    # resolving for a read of "The Idiot". Denied, the ladder continues; a
+    # single unrelated-title doc set now exhausts to :not_found.
+    test "author corroboration alone no longer buys an unrelated title" do
       doc =
         ol_search_doc(
           title: "Completely Different Title",
@@ -882,7 +887,7 @@ defmodule Stacks.Books.ISBNResolverTest do
       MockHttpClient.put_response("openlibrary.org/search.json", {:ok, %{"docs" => [doc]}})
       MockHttpClient.put_response("googleapis.com", {:ok, %{}})
 
-      assert {:ok, "9781451693669", _meta} =
+      assert {:error, :not_found} =
                ISBNResolver.search_by_title("Zork", "Jan Jarboe Russell")
     end
 

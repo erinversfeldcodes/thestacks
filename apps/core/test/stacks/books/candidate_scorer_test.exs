@@ -450,7 +450,14 @@ defmodule Stacks.Books.CandidateScorerTest do
       assert score < CandidateScorer.default_floor()
     end
 
-    test "author corroboration waives the floor" do
+    # ⚖️ CONTRACT CHANGE (was: "author corroboration waives the floor",
+    # unconditionally). A zero-affinity author-only match is a coin flip on
+    # work identity — the same author wrote "The Idiot" and "Either/Or" —
+    # and because the search ladder halts on the first acceptance, that
+    # coin flip PREEMPTED the cleaner query variants that find the right
+    # work. The waiver now demands some title kinship (see the tie-break
+    # describe below for the case that keeps it).
+    test "author corroboration alone cannot waive the floor for an unrelated title" do
       candidate = %{
         title: "Completely Different Title",
         subtitle: nil,
@@ -459,6 +466,20 @@ defmodule Stacks.Books.CandidateScorerTest do
       }
 
       signals = %{title: "Zork", author: "Jan Jarboe Russell", raw_text: nil}
+
+      assert {:floored, {_score, "9781451693669", _meta}, nil} =
+               CandidateScorer.pick_best([{"9781451693669", candidate}], signals)
+    end
+
+    test "author corroboration still waives the floor when no title was read" do
+      candidate = %{
+        title: "Completely Different Title",
+        subtitle: nil,
+        author: "Jan Jarboe Russell",
+        subjects: []
+      }
+
+      signals = %{title: nil, author: "Jan Jarboe Russell", raw_text: nil}
 
       assert {:ok, {_score, "9781451693669", _meta}, nil} =
                CandidateScorer.pick_best([{"9781451693669", candidate}], signals)
@@ -506,6 +527,23 @@ defmodule Stacks.Books.CandidateScorerTest do
 
       assert {:ok, {_score, "9780000000001", _meta}, _} =
                CandidateScorer.pick_best([@either_or, exact, @idioten], @signals)
+    end
+
+    test "a zero-affinity author match cannot waive the floor" do
+      # The Either/Or hole: same author, unrelated title. An author-only
+      # match must NOT buy acceptance when the read title shares no stems —
+      # the variant reads :not_found and the search ladder continues to the
+      # cleaner queries that find the right work.
+      assert {:floored, {_s, "9781594634727", _m}, _} =
+               CandidateScorer.pick_best([@either_or], @signals)
+    end
+
+    test "a noisy-but-kindred title keeps the waiver" do
+      # "Eras History" read off "Erasing History": shared stems, affinity > 0,
+      # so the author match still waives the floor for partial reads.
+      sig = %{title: "Eras History", author: "Jason Stanley"}
+      cand = {"9780593593974", %{title: "Erasing History", author: "Jason Stanley"}}
+      assert {:ok, {_s, "9780593593974", _m}, _} = CandidateScorer.pick_best([cand], sig)
     end
 
     test "untitled reads are unaffected (affinity is zero on both sides)" do
