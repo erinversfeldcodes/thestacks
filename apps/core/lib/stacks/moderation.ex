@@ -275,6 +275,17 @@ defmodule Stacks.Moderation do
       when is_list(books) ->
         emit_classification(:book)
         Logger.info("Moderation: /analyze returned #{length(books)} candidate(s)")
+        # The READ, per candidate, before any resolution touches it: a wrong
+        # stored book can come from the model reading a book into existence
+        # (it knows an author's other works) or from the resolver picking the
+        # wrong work for a correct read — and only this line can tell the two
+        # apart afterwards. Titles and authors only; never raw_text.
+        Enum.each(Enum.with_index(books), fn {b, i} ->
+          Logger.info(
+            "Moderation: candidate #{i} read title=#{inspect(b["title"])} " <>
+              "author=#{inspect(b["author"])}"
+          )
+        end)
 
         context_with_source =
           Map.put(context, :vision_model_used, Map.get(resp, "model_used"))

@@ -36,6 +36,8 @@ defmodule Mix.Tasks.Eval.Cascade do
   use Mix.Task
 
   alias Ecto.Adapters.SQL.Sandbox
+  require Logger
+
   alias Mix.Tasks.Eval.Vision, as: VisionEval
 
   @switches [corpus: :string, stratum: :string, cases: :string]
@@ -81,6 +83,14 @@ defmodule Mix.Tasks.Eval.Cascade do
       |> VisionEval.load_corpus()
       |> VisionEval.only_stratum(Keyword.get(cli, :stratum))
       |> only_cases(Keyword.get(cli, :cases))
+
+    # --cases is a DIAGNOSTIC gate over a handful of named fixtures; the
+    # pipeline's own Logger.info trail (candidate reads, scored/floored
+    # resolver decisions, corroboration verdicts) is the only thing that can
+    # attribute a failure to the read vs the pick — and test.exs pins the
+    # level at :warning, which is how a CI failure printed nothing usable.
+    # Bounded cases, bounded noise.
+    if Keyword.has_key?(cli, :cases), do: Logger.configure(level: :info)
 
     collector = start_collector()
     results = Enum.map(corpus, &score_case(&1, collector))
