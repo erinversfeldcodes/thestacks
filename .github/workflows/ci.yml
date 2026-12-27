@@ -1584,7 +1584,13 @@ jobs:
               sleep 20
             done ) &
           KEEPALIVE_PID=$!
-          trap 'kill "${KEEPALIVE_PID}" 2>/dev/null || true' EXIT
+          # Tail the core's logs for the WHOLE suite, into the file the
+          # failure-dump step reads: preview machines auto-stop after the
+          # last request and `fly logs` serves no backfill from a stopped
+          # machine, so only a concurrent tail captures the upload specs.
+          fly logs --app "${PREVIEW_CORE_APP}" > /tmp/preview-core-logs.txt 2>&1 &
+          FLY_LOGS_PID=$!
+          trap 'kill "${KEEPALIVE_PID}" "${FLY_LOGS_PID}" 2>/dev/null || true' EXIT
           # ⛔ E2E_EXPECT_EMAIL_DELIVERY turns the email-budget SKIP into a hard
           # failure. Without it the gate is a permanent silent skip here — the
           # shape this repository has already recorded once, where a guard was
@@ -1612,11 +1618,13 @@ jobs:
         run: |
           # The cover gates FAIL OPEN by design, which means a preview where
           # every compare dies looks exactly like a preview where none fired —
-          # unless the core's own log says which leg failed. `fly logs` has no
-          # historical fetch, but its backfill-then-tail window still covers
-          # the upload specs, which run at the end of the suite. Filtered to
-          # the moderation pipeline so the job log stays readable.
-          (fly logs --app "${PREVIEW_CORE_APP}" 2>&1 & FLY_PID=$!; sleep 25; kill "${FLY_PID}" 2>/dev/null || true)             | grep -E "Moderation:" | tail -150 || true
+          # unless the core's own log says which leg failed. The E2E step
+          # tailed the logs into this file for the whole suite: preview
+          # machines auto-stop right after the last request and a stopped
+          # machine serves no backfill, so tailing after the fact captures
+          # silence (measured: the first post-failure dump came back empty).
+          grep -E "Moderation:" /tmp/preview-core-logs.txt | tail -150 \
+            || echo "(no Moderation: lines captured — the tail died or the pipeline never logged)"
       - name: E2E repeatability (two identical runs must agree)
         if: ${{ !cancelled() }}
         run: |
