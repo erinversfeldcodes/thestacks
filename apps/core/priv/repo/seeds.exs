@@ -211,7 +211,12 @@ books_data = [
    "public"},
   {1030, "9780141006314", "The Little Friend (Penguin)", 103, 555, 2002,
    ["Literary Fiction", "Mystery"], "public"},
-  {1031, "9780156030410", "The Name of the Rose", 104, 536, 1980,
+  # ⚠️ 9780156001311 is the REAL Harvest edition (OL: 536pp) — the previous
+  # value 9780156030410 belongs to "A Room of One's Own" per BOTH catalogues,
+  # so any by-title resolution (association/enrichment workers) found the real
+  # ISBN and forked a second ~550pp edition under this work MID-SUITE, moving
+  # the spine-width spec's measured 536pp book out from under its assertion.
+  {1031, "9780156001311", "The Name of the Rose", 104, 536, 1980,
    ["Historical Fiction", "Mystery"], "public"},
   {1032, "9780151006908", "Baudolino", 104, 528, 2000, ["Historical Fiction", "Fiction"],
    "public"},

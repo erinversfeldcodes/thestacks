@@ -992,7 +992,7 @@ defmodule StacksWeb.BookControllerTest do
         insert(:book,
           title: "The Name of the Rose",
           author: insert(:author, name: "Umberto Eco"),
-          editions: [build(:primary_book_edition, isbn: "9780156030410")]
+          editions: [build(:primary_book_edition, isbn: "9780156001311")]
         )
 
       BookDetailCache.invalidate(book.id)
