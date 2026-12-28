@@ -691,6 +691,46 @@ defmodule Stacks.ModerationTest do
                  Moderation.run_pipeline(%{image_b64: @test_image_b64})
       end)
     end
+
+    test "the gates run on the production URL path, fetching the photo themselves" do
+      # The worker hands moderation a presigned `image_url` and NO bytes —
+      # `image_b64` is the legacy/eval path. Every compare consumes bytes, so
+      # the pipeline must fetch the photo or the gates silently store every
+      # candidate (the shipped failure: each preview upload bypassed
+      # corroboration while the eval kept proving the machinery worked).
+      Application.put_env(:core, :mock_cover_fetch, %{
+        "uploads.test" => {:ok, @test_image_b64},
+        "/b/isbn/" => {:ok, Base.encode64("DIFF-cover-bytes")}
+      })
+
+      MockClient.put_response("compare", {:ok, %{"same_book" => false}})
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:error, :isbn_not_found} =
+                 Moderation.run_pipeline(%{
+                   image_url: "https://uploads.test/photo.jpg?sig=presigned-stub"
+                 })
+      end)
+    end
+
+    test "a dead photo fetch on the URL path falls open and keeps the book" do
+      # The photo itself cannot be fetched -> there is nothing to compare, so
+      # the gates fall open (store) rather than rejecting a real book over an
+      # infra fault — the same fail-open contract as a dead VLM leg.
+      Application.put_env(:core, :mock_cover_fetch, %{
+        "uploads.test" => {:error, :econnrefused},
+        "/b/isbn/" => {:ok, Base.encode64("DIFF-cover-bytes")}
+      })
+
+      MockClient.put_response("compare", {:ok, %{"same_book" => false}})
+
+      with_vision(title_only_candidate(), fn ->
+        assert {:ok, %{resolved: [_book]}} =
+                 Moderation.run_pipeline(%{
+                   image_url: "https://uploads.test/photo.jpg?sig=presigned-stub"
+                 })
+      end)
+    end
   end
 
   describe "run_pipeline/1 — back-text rescue (flag-gated)" do

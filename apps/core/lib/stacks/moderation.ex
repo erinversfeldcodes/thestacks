@@ -529,6 +529,7 @@ defmodule Stacks.Moderation do
     # Cover-SELECT reads this: "one photo, one book" is the only shape where
     # comparing the photo to a candidate's cover is a well-posed question.
     context = Map.put(context, :candidate_count, length(expanded))
+    context = hydrate_photo(context, expanded)
 
     outcomes =
       expanded
@@ -682,6 +683,10 @@ defmodule Stacks.Moderation do
   defp cover_verdict(candidate, isbn, metadata, idx, context) do
     cond do
       context[:image_b64] in [nil, ""] ->
+        Logger.info(
+          "Moderation: cover gates skipped for candidate #{idx} — no photo bytes in context"
+        )
+
         {:store, isbn, metadata}
 
       # A rescue candidate is a TRANSCRIPTION CLAIM with no barcode behind it:
@@ -875,6 +880,45 @@ defmodule Stacks.Moderation do
   defp log_fail_open(leg, reason) do
     Logger.warning("Moderation: cover compare FAIL-OPEN at #{leg}: #{inspect(reason)}")
     :error
+  end
+
+  # ⚖️ THE PRODUCTION PIPELINE CARRIES A URL, NOT BYTES. The worker hands
+  # moderation a presigned `image_url` (`image_b64` is the legacy path the
+  # evals drive), while every cover compare below consumes bytes from
+  # `context[:image_b64]` — so without this fetch the photo-less branch of
+  # `cover_verdict` stored every URL-path candidate unexamined, and the gates
+  # only ever ran where the evals proved them. One fetch here, before the
+  # candidate fan-out, serves every candidate task and every leg of the
+  # select walk. Skipped when no candidate can reach a compare (all carry
+  # their own ISBN and none is a rescue claim). Logs the host only: a
+  # presigned URL embeds its authorization in the query string.
+  defp hydrate_photo(context, candidates) do
+    cond do
+      present(context[:image_b64]) ->
+        context
+
+      is_nil(present(context[:image_url])) ->
+        context
+
+      Enum.all?(candidates, &(candidate_isbn(&1) != nil and not rescue_candidate?(&1))) ->
+        context
+
+      true ->
+        url = context[:image_url]
+
+        case fetch_cover_b64(url) do
+          {:ok, photo_b64} ->
+            Map.put(context, :image_b64, photo_b64)
+
+          other ->
+            Logger.info(
+              "Moderation: photo fetch for the cover gates failed host=#{URI.parse(url).host} " <>
+                "(#{inspect(other)}) — gates fall open"
+            )
+
+            context
+        end
+    end
   end
 
   defp fetch_cover_b64(url), do: cover_fetcher().fetch_b64(url)
