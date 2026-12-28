@@ -77,6 +77,13 @@ if _SNAPSHOT:
     # sparse events, so the short idle tail beats re-waking within a burst while
     # still scaling to zero between them.
     scaledown_window=120,
+    # ⬛ BURSTS MUST QUEUE, NOT FAN OUT. Core's Oban `default` queue (concurrency
+    # 10) fires one scoring call per public source, and with no cap Modal's
+    # answer to 10 queued requests is 10 cold A10Gs each paying the multi-minute
+    # 32B load — measured live: ten containers spawned in one minute while the
+    # E2E suite's wall time doubled waiting on them. Two warm containers clear
+    # the same burst faster than ten cold ones, at a fifth of the GPU spend.
+    max_containers=2,
     **_cls_kwargs,
 )
 class LLMModel:
