@@ -50,7 +50,16 @@ defmodule Stacks.Books.CandidateScorer do
     subjects_text = subjects_text(candidate_meta[:subjects])
     candidate_text = candidate_text(candidate_meta, subjects_text)
 
-    title_overlap_score(signal_title_tokens, candidate_tokens, w.title_overlap) +
+    # ⛔ TITLE overlap scores the TITLE FIELD ONLY. It used to score the
+    # title∪subtitle union, which DOUBLE-COUNTED a subtitle mention alongside
+    # subtitle_score — and marketing subtitles quote other books: measured,
+    # "Either/Or — From the bestselling author of THE IDIOT" (6.5) outscored
+    # "The Idiot" itself (5.0) for the read "The Idiot", and "Pacific Air —
+    # How Fearless Flyboys…" (6.5) outscored "Flyboys" (5.0), the two live CI
+    # failures. A real title split into the subtitle field still scores via
+    # subtitle_score, and the union still feeds derivative_penalty (a "study
+    # guide" subtitle must keep penalising).
+    title_overlap_score(signal_title_tokens, title_tokens, w.title_overlap) +
       subtitle_score(signal_title_tokens, subtitle_tokens, w.subtitle) +
       subject_score(signal_title_tokens, subjects_text, w.subject_hit) +
       raw_text_score(signals[:raw_text], candidate_text, w.raw_text) +

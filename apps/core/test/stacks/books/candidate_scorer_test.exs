@@ -504,6 +504,55 @@ defmodule Stacks.Books.CandidateScorerTest do
     end
   end
 
+  describe "pick_best/3 — marketing subtitles" do
+    # The two live CI failures, pinned: a wrong book whose SUBTITLE quotes
+    # the queried title ("From the bestselling author of THE IDIOT") was
+    # double-counted (title∪subtitle overlap + subtitle score) and OUTSCORED
+    # the exact-title right book. The true title must win.
+    test "a subtitle quoting the queried title cannot outscore the true title" do
+      signals = %{title: "The Idiot", author: "Elif Batuman", raw_text: nil}
+
+      sequel =
+        {"9781529191363",
+         %{
+           title: "Either/Or",
+           subtitle: "From the bestselling author of THE IDIOT",
+           author: "Elif Batuman",
+           subjects: ["Fiction"]
+         }}
+
+      the_book =
+        {"9781594205613",
+         %{title: "The Idiot", subtitle: nil, author: "Elif Batuman", subjects: ["Fiction"]}}
+
+      for candidates <- [[sequel, the_book], [the_book, sequel]] do
+        assert {:ok, {_s, "9781594205613", _m}, _} =
+                 CandidateScorer.pick_best(candidates, signals)
+      end
+    end
+
+    test "a true title living in the subtitle field still clears the floor" do
+      # The Hosseini-compilation shape: the work's own title sits in the
+      # SUBTITLE ("… / Kite Runner / …"). Scoping title_overlap to the title
+      # field must not orphan it — subtitle evidence still carries it.
+      signals = %{title: "The Kite Runner", author: "Khaled Hosseini", raw_text: nil}
+
+      compilation =
+        {"9781408868195",
+         %{
+           title: "Complete Khaled Hosseini",
+           subtitle: "And the Mountains Echoed / Kite Runner / Thousand Splendid Suns",
+           author: "Khaled Hosseini",
+           subjects: []
+         }}
+
+      assert {:ok, {score, "9781408868195", _m}, _} =
+               CandidateScorer.pick_best([compilation], signals)
+
+      assert score >= CandidateScorer.default_floor()
+    end
+  end
+
   describe "pick_best/3 — the affinity tie-break" do
     # The regression this pins: against the read "The Idiot" (author Batuman),
     # "Idioten" (same work, Norwegian edition) and "Either/Or" (a DIFFERENT
