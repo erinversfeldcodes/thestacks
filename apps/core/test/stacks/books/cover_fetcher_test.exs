@@ -25,4 +25,29 @@ defmodule Stacks.Books.CoverFetcherTest do
                CoverFetcher.to_b64({:error, :econnrefused})
     end
   end
+
+  describe "redirect_target/2" do
+    test "follows an absolute Location" do
+      headers = [{"location", "https://ia800504.us.archive.org/view?id=1"}]
+
+      assert CoverFetcher.redirect_target(headers, "https://covers.openlibrary.org/b/isbn/x.jpg") ==
+               "https://ia800504.us.archive.org/view?id=1"
+    end
+
+    test "resolves a relative Location against the base" do
+      headers = [{"location", "/b/id/123-L.jpg"}]
+
+      assert CoverFetcher.redirect_target(headers, "https://covers.openlibrary.org/b/isbn/x.jpg") ==
+               "https://covers.openlibrary.org/b/id/123-L.jpg"
+    end
+
+    test "a missing Location or a non-http scheme is nil" do
+      assert CoverFetcher.redirect_target([], "https://covers.openlibrary.org/x") == nil
+
+      assert CoverFetcher.redirect_target(
+               [{"location", "ftp://evil.example/x"}],
+               "https://covers.openlibrary.org/x"
+             ) == nil
+    end
+  end
 end
