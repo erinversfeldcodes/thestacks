@@ -59,7 +59,7 @@ defmodule Stacks.Discovery.SearxngClient do
         [{"Accept", "application/json"}]
       )
 
-    case Finch.request(req, Stacks.Finch, receive_timeout: 15_000, request_timeout: 20_000) do
+    case Finch.request(req, Stacks.Finch, finch_timeouts(opts)) do
       {:ok, %Finch.Response{status: 200, body: body}} ->
         parse_results(body)
 
@@ -76,6 +76,17 @@ defmodule Stacks.Discovery.SearxngClient do
         Logger.warning("SearxngClient: request failed: #{inspect(reason)}")
         Stacks.CircuitBreakers.melt(@fuse_name)
         {:error, reason}
+    end
+  end
+
+  # An explicit `:timeout` bounds the WHOLE call (connect + receive) to that one
+  # value — a caller with a hard phase budget (the writing assistant's public
+  # arm) needs the worst case to be the number it passed, not the number plus
+  # slack. Without the option the historical 15s/20s pair is unchanged.
+  defp finch_timeouts(opts) do
+    case Keyword.fetch(opts, :timeout) do
+      {:ok, t} -> [receive_timeout: t, request_timeout: t]
+      :error -> [receive_timeout: 15_000, request_timeout: 20_000]
     end
   end
 

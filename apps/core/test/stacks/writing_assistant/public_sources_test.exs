@@ -151,4 +151,34 @@ defmodule Stacks.WritingAssistant.PublicSourcesTest do
       assert PublicSources.retrieve("q") == []
     end
   end
+
+  describe "the per-search budget (the chat turn's fail-fast)" do
+    # A dead search backend used to hold a turn for the clients' own 15s/20s
+    # defaults per call — per query, per engine. The budget is only real if it
+    # actually CROSSES the seam on every call, so this asserts the opts each
+    # engine received, not just that a constant exists.
+    test "every search call carries the module's hard timeout to BOTH engines" do
+      MockBraveClient.put_response({:error, :rate_limited})
+      MockSearxngClient.put_response({:ok, []})
+
+      assert PublicSources.retrieve_multi(["graeber debt themes", "federici caliban themes"]) ==
+               []
+
+      budget = PublicSources.search_timeout_ms()
+
+      brave_opts = MockBraveClient.search_opts()
+      searx_opts = MockSearxngClient.search_opts()
+
+      assert length(brave_opts) == 2
+      assert length(searx_opts) == 2
+      assert Enum.all?(brave_opts, &(Keyword.get(&1, :timeout) == budget))
+      assert Enum.all?(searx_opts, &(Keyword.get(&1, :timeout) == budget))
+    end
+
+    test "worst_case_ms/1 prices every engine at full budget plus the fetch batches" do
+      # 2 queries x 2 engines x 6s + ceil(4 fetches / concurrency 2) x 9s.
+      assert PublicSources.worst_case_ms(2) ==
+               2 * 2 * PublicSources.search_timeout_ms() + 2 * 9_000
+    end
+  end
 end

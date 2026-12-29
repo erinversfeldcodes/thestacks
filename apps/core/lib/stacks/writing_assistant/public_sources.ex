@@ -42,6 +42,14 @@ defmodule Stacks.WritingAssistant.PublicSources do
   @min_text_chars 200
   @max_text_chars 4_000
   @fetch_task_timeout 9_000
+  # ⛔ A HARD PER-SEARCH BUDGET, passed to the search clients so one call's
+  # worst case IS this number (connect included). The clients' own 15s/20s
+  # defaults are sized for discovery jobs that can wait; a chat turn cannot —
+  # its SSE stream carries no event until the whole pipeline returns, and a
+  # dead search backend (Brave over quota, a SearXNG app whose machines are
+  # stopped) must degrade the turn to ungrounded in seconds, not hold it. A
+  # healthy search answers well under a second; 6s is slack, not a squeeze.
+  @search_timeout_ms 6_000
   # Fetch at most this many sources at once. The public-arm queries for one draft often all
   # resolve to the SAME host (several Wikipedia pages for the discourse's interlocutors), and a
   # concurrent burst to one host is rate-limited/dropped — sequential fetches of the exact same
@@ -153,17 +161,38 @@ defmodule Stacks.WritingAssistant.PublicSources do
   # so the keyed Brave API is the real-results path and SearXNG is only the
   # backstop for when Brave errors or is over its daily budget.
   defp web_search(query) do
-    case brave_client().search(query, limit: @search_limit) do
+    case brave_client().search(query, limit: @search_limit, timeout: @search_timeout_ms) do
       {:ok, results} when is_list(results) -> results
       _ -> fallback_search(query)
     end
   end
 
   defp fallback_search(query) do
-    case searxng_client().search(query, limit: @search_limit) do
+    case searxng_client().search(query, limit: @search_limit, timeout: @search_timeout_ms) do
       {:ok, results} when is_list(results) -> results
       _ -> []
     end
+  end
+
+  @doc false
+  # The per-search budget this module passes to both search clients — exposed so
+  # the turn-budget invariant and the wiring test state it as a named quantity.
+  @spec search_timeout_ms() :: pos_integer()
+  def search_timeout_ms, do: @search_timeout_ms
+
+  @doc false
+  # Worst-case wall clock of one `retrieve_multi/2` over `query_count` queries:
+  # every query pays Brave AND the SearXNG fallback at full budget, then the
+  # fetch stage pays its task timeout once per concurrency batch. This is the
+  # quantity the turn-budget invariant sums — derived from the same attributes
+  # the pipeline runs on, so it cannot drift from them.
+  @spec worst_case_ms(non_neg_integer()) :: non_neg_integer()
+  def worst_case_ms(query_count) do
+    search = query_count * 2 * @search_timeout_ms
+
+    fetch_batches = div(@multi_fetch_top_k + @fetch_concurrency - 1, @fetch_concurrency)
+
+    search + fetch_batches * @fetch_task_timeout
   end
 
   @doc """

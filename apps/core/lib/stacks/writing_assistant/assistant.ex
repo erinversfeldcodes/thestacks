@@ -666,15 +666,64 @@ defmodule Stacks.WritingAssistant.Assistant do
   end
 
   defp embed_texts(texts) do
-    case Client.call_vision("embed", %{texts: texts, model: @model}) do
+    case bounded_embed(%{texts: texts, model: @model}) do
       {:ok, %{"vectors" => vecs}} when is_list(vecs) ->
         {:ok, Enum.map(vecs, fn %{"values" => v} -> v end)}
 
       _ ->
         :error
     end
-  rescue
-    _ -> :error
+  end
+
+  # ⛔ A HARD BUDGET ON THE TURN'S EMBED CALLS. The shared vision client's
+  # ceiling is Modal's own 300s inference deadline plus slack — correct for GPU
+  # vision work, where hanging up early abandons a call the server is still
+  # billing. A chat turn's retrieval embed is a different phase with a
+  # different contract: warm it answers in ~2s, and when the vision app is cold
+  # or wedged the turn must DEGRADE (to the lexical filter, or to an ungrounded
+  # answer) rather than hold a silent SSE stream for five minutes. Both embed
+  # callers already treat `:error` as "degrade", so the budget only converts a
+  # hang into the failure they handle. Run in a Task so the wait is killable;
+  # the vision mock resolves steering through `$callers`, so the test seam
+  # survives the extra process.
+  @embed_budget_ms 30_000
+
+  @doc false
+  # Config-overridable so the hang test can exercise the budget in milliseconds
+  # rather than waiting out the production value.
+  @spec embed_budget_ms() :: pos_integer()
+  def embed_budget_ms,
+    do: Application.get_env(:core, :assistant_embed_budget_ms, @embed_budget_ms)
+
+  @doc false
+  # The planner's query ceiling — exposed so the turn-budget invariant can price
+  # the public arm's worst case with the same number the planner enforces.
+  @spec max_public_queries() :: pos_integer()
+  def max_public_queries, do: @max_public_queries
+
+  defp bounded_embed(payload) do
+    task =
+      Task.async(fn ->
+        try do
+          Client.call_vision("embed", payload)
+        rescue
+          e -> {:error, e}
+        end
+      end)
+
+    budget = embed_budget_ms()
+
+    case Task.yield(task, budget) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} ->
+        result
+
+      _ ->
+        Logger.warning(
+          "writing-assistant embed exceeded its #{budget}ms budget — retrieval degrades"
+        )
+
+        {:error, :embed_budget_exceeded}
+    end
   end
 
   defp source_embed_text(source), do: String.slice("#{source.title} — #{source.text}", 0, 1500)
@@ -865,22 +914,15 @@ defmodule Stacks.WritingAssistant.Assistant do
     |> Enum.map(& &1.chunk_text)
   end
 
+  # A vision outage — or an unset service URL, or the embed budget above — must
+  # degrade to an ungrounded turn, never take the chat down after the ack.
+  # `bounded_embed/1` converts a raise (a malformed/empty URL raises rather
+  # than returns) and a hang into `{:error, _}`, which lands in the `_` clause.
   defp embed_query(prompt) do
-    case Client.call_vision("embed", %{texts: [prompt], model: @model}) do
+    case bounded_embed(%{texts: [prompt], model: @model}) do
       {:ok, %{"vectors" => [%{"values" => vector} | _]}} -> {:ok, vector}
       _ -> :error
     end
-  rescue
-    # A vision outage — or an unset service URL — must degrade to an ungrounded
-    # turn, never take the chat down after the ack. `retrieve_spans/3` already
-    # treats `:error` as "no spans"; this carries a RAISED failure there too,
-    # since the embed call raises (not returns) on a malformed/empty URL.
-    e ->
-      Logger.warning(
-        "writing-assistant embed failed, serving ungrounded: #{Exception.message(e)}"
-      )
-
-      :error
   end
 
   defp corpus_context(spans) do

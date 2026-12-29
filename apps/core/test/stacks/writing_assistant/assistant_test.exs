@@ -170,6 +170,33 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     refute result.grounded
   end
 
+  test "an embed that exceeds its budget degrades retrieval instead of hanging the turn" do
+    user = insert(:user)
+    seed_chunk(user.id, "the moors were cold and misty at dawn")
+
+    prev = Application.get_env(:core, :assistant_embed_budget_ms)
+    Application.put_env(:core, :assistant_embed_budget_ms, 50)
+    on_exit(fn -> restore_env(:assistant_embed_budget_ms, prev) end)
+
+    # A vision client that answers CORRECTLY but too late. Without the budget
+    # the turn waits it out, embeds the query, and grounds in the seeded corpus
+    # chunk — which is exactly how the mutation probe reds this test. With the
+    # budget the turn has already degraded to ungrounded while the slow call is
+    # still sleeping, instead of holding the reader's silent SSE stream.
+    Stacks.AI.MockClient.put_response("embed", fn payload ->
+      Process.sleep(400)
+      texts = Map.get(payload, :texts) || []
+
+      {:ok, %{"vectors" => Enum.map(texts, fn _ -> %{"values" => List.duplicate(0.5, 1024)} end)}}
+    end)
+
+    {:ok, result} = Assistant.respond(user.id, "What were the moors like?")
+
+    assert is_binary(result.response)
+    assert result.spans == []
+    refute result.grounded
+  end
+
   test "respond/3 logs the turn as metadata — never the prompt or response text (§4b)" do
     user = insert(:user)
     seed_chunk(user.id, "the moors were cold and misty at dawn")

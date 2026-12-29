@@ -58,7 +58,7 @@ defmodule Stacks.Discovery.BraveClient do
           ]
         )
 
-      case Finch.request(req, Stacks.Finch, receive_timeout: 15_000, request_timeout: 20_000) do
+      case Finch.request(req, Stacks.Finch, finch_timeouts(opts)) do
         {:ok, %Finch.Response{status: 200, body: body, headers: headers}} ->
           increment_daily_counter()
           # one quota-consuming query — the cost page counts these
@@ -100,6 +100,17 @@ defmodule Stacks.Discovery.BraveClient do
   #
   # Keyed on the response header rather than sniffing magic bytes: the server tells us what it did,
   # and a `content-encoding` we do not handle should fail loudly rather than be guessed at.
+  # An explicit `:timeout` bounds the WHOLE call (connect + receive) to that one
+  # value — a caller with a hard phase budget (the writing assistant's public
+  # arm) needs the worst case to be the number it passed, not the number plus
+  # slack. Without the option the historical 15s/20s pair is unchanged.
+  defp finch_timeouts(opts) do
+    case Keyword.fetch(opts, :timeout) do
+      {:ok, t} -> [receive_timeout: t, request_timeout: t]
+      :error -> [receive_timeout: 15_000, request_timeout: 20_000]
+    end
+  end
+
   defp maybe_gunzip(body, headers) do
     gzipped? =
       Enum.any?(headers, fn {name, value} ->

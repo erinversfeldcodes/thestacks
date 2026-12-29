@@ -14,8 +14,9 @@ defmodule Stacks.Discovery.MockBraveClient do
   @behaviour Stacks.Discovery.BraveClientBehaviour
 
   @impl true
-  def search(query, _opts \\ []) do
+  def search(query, opts \\ []) do
     Process.put({__MODULE__, :searched}, Process.get({__MODULE__, :searched}, []) ++ [query])
+    Process.put({__MODULE__, :search_opts}, Process.get({__MODULE__, :search_opts}, []) ++ [opts])
 
     case Process.get({__MODULE__, :response}) do
       nil -> {:ok, []}
@@ -31,9 +32,13 @@ defmodule Stacks.Discovery.MockBraveClient do
   @doc "The queries this client was asked to search, in order — proves WHICH queries crossed the seam."
   def searched, do: Process.get({__MODULE__, :searched}, [])
 
+  @doc "The opts each search call carried, in order — proves a caller's budget actually crossed the seam."
+  def search_opts, do: Process.get({__MODULE__, :search_opts}, [])
+
   @doc "Clear the registered response and the record of searched queries for the current process."
   def clear do
     Process.delete({__MODULE__, :response})
     Process.delete({__MODULE__, :searched})
+    Process.delete({__MODULE__, :search_opts})
   end
 end

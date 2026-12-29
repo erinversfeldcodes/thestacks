@@ -45,9 +45,25 @@ defmodule Stacks.AI.ModalDialogueClient do
   # it again when the front door's `/health` recovers.
   @fuse_name :dialogue_fuse
 
-  # A Modal-served completion can pay a cold-start before it generates, so the
-  # ceiling is generous — this is a bound on a hung call, not a latency budget.
-  @receive_timeout_ms 300_000
+  # ⛔ THE FRONT DOOR ANSWERS EVERY /respond WITHIN ITS OWN ~30s WARMING
+  # THRESHOLD — a warm turn in seconds, a cold one as a 503 "warming"
+  # (`_WARMING_THRESHOLD_S` in apps/vision/app/dialogue/web.py). So a response
+  # that has not arrived by 45s is a wedged connection (the cold-start drop),
+  # never a long computation, and waiting longer buys nothing. This ceiling was
+  # 300s once, "generous for a cold start" — but the cold start is the front
+  # door's to absorb, a turn chains up to three completes (query plan,
+  # generation, verbatim retry), and three wedged calls back-to-back silently
+  # ate an entire 900s E2E budget while the SSE stream carried no event at all.
+  @receive_timeout_ms 45_000
+
+  @doc """
+      Ceiling on one /respond call, in ms — the front door's 30s warming
+      threshold plus transport slack. Exposed so the writing assistant's
+      turn-budget invariant can state the worst-case turn as arithmetic over
+      named quantities (see `Stacks.WritingAssistant.TurnBudgetTest`).
+  """
+  @spec receive_timeout_ms() :: pos_integer()
+  def receive_timeout_ms, do: @receive_timeout_ms
 
   @impl true
   @spec complete(String.t(), keyword()) :: {:ok, String.t()} | {:error, term()}
