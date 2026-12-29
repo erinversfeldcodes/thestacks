@@ -58,33 +58,74 @@ defmodule Stacks.Discovery.BraveClient do
           ]
         )
 
-      case Finch.request(req, Stacks.Finch, finch_timeouts(opts)) do
-        {:ok, %Finch.Response{status: 200, body: body, headers: headers}} ->
-          increment_daily_counter()
-          # one quota-consuming query — the cost page counts these
-          :telemetry.execute([:stacks, :discovery, :brave_search], %{count: 1}, %{})
-          parse_results(maybe_gunzip(body, headers))
-
-        {:ok, %Finch.Response{status: 429}} ->
-          Logger.warning("BraveClient: rate limited by Brave API")
-          Stacks.CircuitBreakers.melt(@fuse_name)
-          {:error, :rate_limited}
-
-        {:ok, %Finch.Response{status: status, body: body}} when status >= 500 ->
-          Logger.warning("BraveClient: upstream 5xx #{status}: #{inspect(body)}")
-          Stacks.CircuitBreakers.melt(@fuse_name)
-          {:error, {:unexpected_status, status}}
-
-        {:ok, %Finch.Response{status: status, body: body}} ->
-          Logger.warning("BraveClient: unexpected status #{status}: #{inspect(body)}")
-          {:error, {:unexpected_status, status}}
-
-        {:error, reason} ->
-          Logger.warning("BraveClient: request failed: #{inspect(reason)}")
-          Stacks.CircuitBreakers.melt(@fuse_name)
-          {:error, reason}
-      end
+      req
+      |> Finch.request(Stacks.Finch, finch_timeouts(opts))
+      |> handle_response()
     end
+  end
+
+  @doc false
+  # Public seam: the response→outcome policy — which statuses melt the circuit,
+  # which reasons they return, and what reaches a log — assertable without a
+  # live socket. The same argument `increment_daily_counter/0` makes above: the
+  # 402 path shipped broken (body dumped as gzip bytes, no melt) precisely
+  # because nothing could exercise it.
+  @spec handle_response({:ok, Finch.Response.t()} | {:error, term()}) ::
+          {:ok, [map()]} | {:error, term()}
+  def handle_response({:ok, %Finch.Response{status: 200, body: body, headers: headers}}) do
+    increment_daily_counter()
+    # one quota-consuming query — the cost page counts these
+    :telemetry.execute([:stacks, :discovery, :brave_search], %{count: 1}, %{})
+    parse_results(maybe_gunzip(body, headers))
+  end
+
+  def handle_response({:ok, %Finch.Response{status: 402}}) do
+    # ⛔ 402 = THE ACCOUNT'S CREDITS ARE EXHAUSTED — a billing state that holds
+    # until the monthly regrant or a top-up, not a transient. Every caller
+    # (each chat turn's public arm, every discovery/enrichment job, every CI
+    # run) would otherwise pay a doomed round trip per call for the rest of
+    # the month, so it melts the circuit exactly like 429/5xx: callers
+    # fast-fail to the SearXNG fallback, and the breaker's probe closes the
+    # fuse once the credits return. No body in the log — it arrives
+    # gzip-encoded, and the one line that matters must not be buried in bytes.
+    Logger.warning("BraveClient: credits exhausted (402) — melting the circuit")
+    Stacks.CircuitBreakers.melt(@fuse_name)
+    {:error, :quota_exhausted}
+  end
+
+  def handle_response({:ok, %Finch.Response{status: 429}}) do
+    Logger.warning("BraveClient: rate limited by Brave API")
+    Stacks.CircuitBreakers.melt(@fuse_name)
+    {:error, :rate_limited}
+  end
+
+  def handle_response({:ok, %Finch.Response{status: status, body: body, headers: headers}})
+      when status >= 500 do
+    Logger.warning("BraveClient: upstream 5xx #{status}: #{body_excerpt(body, headers)}")
+    Stacks.CircuitBreakers.melt(@fuse_name)
+    {:error, {:unexpected_status, status}}
+  end
+
+  def handle_response({:ok, %Finch.Response{status: status, body: body, headers: headers}}) do
+    Logger.warning("BraveClient: unexpected status #{status}: #{body_excerpt(body, headers)}")
+    {:error, {:unexpected_status, status}}
+  end
+
+  def handle_response({:error, reason}) do
+    Logger.warning("BraveClient: request failed: #{inspect(reason)}")
+    Stacks.CircuitBreakers.melt(@fuse_name)
+    {:error, reason}
+  end
+
+  # Error bodies arrive gzip-encoded too (we advertise Accept-Encoding on every
+  # request), and `inspect/1` over gzip bytes prints a byte list that buries the
+  # actual message — which is how a 402's "credits exhausted" hid in plain sight
+  # across two CI runs. Decode and truncate; a body that lies about its encoding
+  # must not turn a log line into a crash.
+  defp body_excerpt(body, headers) do
+    body |> maybe_gunzip(headers) |> String.slice(0, 200)
+  rescue
+    _ -> "(#{byte_size(body)}-byte body failed to decode)"
   end
 
   # ⛔ We advertise `Accept-Encoding: gzip` and then have to actually decompress — Finch does not
