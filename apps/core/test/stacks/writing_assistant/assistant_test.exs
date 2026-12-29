@@ -18,7 +18,7 @@ defmodule Stacks.WritingAssistant.AssistantTest do
   import Stacks.Factory
 
   alias Core.Repo
-  alias Stacks.AI.MockDialogueClient
+  alias Stacks.AI.{MockClient, MockDialogueClient}
   alias Stacks.Discovery.MockBraveClient
 
   alias Stacks.WritingAssistant.{
@@ -183,7 +183,7 @@ defmodule Stacks.WritingAssistant.AssistantTest do
     # chunk — which is exactly how the mutation probe reds this test. With the
     # budget the turn has already degraded to ungrounded while the slow call is
     # still sleeping, instead of holding the reader's silent SSE stream.
-    Stacks.AI.MockClient.put_response("embed", fn payload ->
+    MockClient.put_response("embed", fn payload ->
       Process.sleep(400)
       texts = Map.get(payload, :texts) || []
 
