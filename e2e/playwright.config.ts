@@ -36,12 +36,28 @@ export default defineConfig({
       dependencies: ["setup"],
       // `**/unit/**` is excluded because chromium's testDir is the whole
       // `tests` tree: without it the offline cases would run a second time,
-      // behind a login they do not need.
+      // behind a login they do not need. The `writing-*` specs live in their
+      // own project below (the leading `/` keeps settings-writing-pages here).
       testIgnore: [
         /(upload.*|rate-limit)\.spec\.ts/,
         /(admin-session|admin-feedback|unmerge-edition)\.spec\.ts/,
+        /\/writing-[^/]*\.spec\.ts$/,
         "**/unit/**",
       ],
+    },
+    // ⛔ THE LIVE-MODAL WRITING SPECS ARE THE SUITE'S COIN FLIPS — they drive
+    // the scale-to-zero dialogue and embedder for real, and a cold or dead
+    // backend fails them hard. While they lived inside `chromium`, one such
+    // failure failed the whole project, and `upload` (which depends on
+    // `chromium` as an app-sanity gate) was then SKIPPED — 17 upload and
+    // rate-limit results lost to an unrelated writing flake, three CI runs in
+    // a row. Quarantined here, a writing failure is reported as exactly that,
+    // and the upload verdict still arrives.
+    {
+      name: "writing",
+      use: { ...devices["Desktop Chrome"] },
+      dependencies: ["setup"],
+      testMatch: /\/writing-[^/]*\.spec\.ts$/,
     },
     // ⛔ THE ADMIN SPECS CANNOT RUN CONCURRENTLY WITH EACH OTHER, and the reason
     // is a product rule rather than a test defect: an operator holds ONE live
