@@ -1075,4 +1075,37 @@ defmodule Stacks.Books.ISBNResolverTest do
       refute Enum.any?(variants, fn {t, _a} -> is_nil(t) end)
     end
   end
+
+  describe "cover_by_isbn/1 under a quota-dead Google Books" do
+    # The cover gates walk several candidates per upload, and this call used to
+    # bypass the :google_books_fuse entirely — so a quota-dead day (GB answers
+    # 429 until its daily reset) cost one full doomed round trip per candidate
+    # per upload, serially, while the resolve path around it fast-failed. The
+    # multi-source cover list (metadata → GB → keyless covers.openlibrary.org)
+    # makes the fast-fail safe: nil here just hands the next source the turn.
+    test "a blown fuse fast-fails to nil without an HTTP call" do
+      MockHttpClient.capture_requests()
+      # The standard spec tolerates 5 melts in 60s and blows on the 6th.
+      for _ <- 1..6, do: Stacks.CircuitBreakers.melt(:google_books_fuse)
+
+      assert ISBNResolver.cover_by_isbn("9780156001311") == nil
+      refute_received {MockHttpClient, :request, _}
+    end
+
+    test "repeated failures melt the shared fuse so later lookups stop calling out" do
+      MockHttpClient.capture_requests()
+      MockHttpClient.put_response("googleapis.com", {:error, :unexpected_status})
+
+      # The standard spec tolerates 5 melts in 60s and blows on the 6th.
+      for _ <- 1..6 do
+        assert ISBNResolver.cover_by_isbn("9780156001311") == nil
+      end
+
+      for _ <- 1..6, do: assert_received({MockHttpClient, :request, _})
+
+      # The six failures blew the fuse: the seventh lookup makes NO request.
+      assert ISBNResolver.cover_by_isbn("9780156001311") == nil
+      refute_received {MockHttpClient, :request, _}
+    end
+  end
 end

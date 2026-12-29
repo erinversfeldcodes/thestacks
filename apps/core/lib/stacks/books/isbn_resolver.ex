@@ -132,7 +132,7 @@ defmodule Stacks.Books.ISBNResolver do
   """
   @spec cover_by_isbn(String.t()) :: String.t() | nil
   def cover_by_isbn(isbn) when is_binary(isbn) and isbn != "" do
-    case make_request(google_books_url("q=isbn:#{isbn}&maxResults=1")) do
+    case fused_google_books_request(google_books_url("q=isbn:#{isbn}&maxResults=1")) do
       {:ok, %{"items" => [item | _]}} -> get_in(item, ["volumeInfo", "imageLinks", "thumbnail"])
       _ -> nil
     end
@@ -151,7 +151,7 @@ defmodule Stacks.Books.ISBNResolver do
   def fulltext_candidates(phrase) when is_binary(phrase) and phrase != "" do
     query = URI.encode_www_form(~s("#{phrase}"))
 
-    case make_request(google_books_url("q=#{query}&maxResults=3")) do
+    case fused_google_books_request(google_books_url("q=#{query}&maxResults=3")) do
       {:ok, %{"items" => items}} when is_list(items) ->
         items |> Enum.map(&fulltext_candidate/1) |> Enum.reject(&is_nil/1)
 
@@ -896,22 +896,34 @@ defmodule Stacks.Books.ISBNResolver do
   end
 
   defp resolve_google_books(isbn) do
-    case :fuse.ask(@google_books_fuse, :sync) do
-      :ok -> do_google_books_request(isbn)
-      :blown -> {:error, :circuit_open}
+    case fused_google_books_request(google_books_url("q=isbn:#{isbn}")) do
+      {:ok, body} -> parse_google_books(body)
+      {:error, reason} -> {:error, reason}
     end
   end
 
-  defp do_google_books_request(isbn) do
-    url = google_books_url("q=isbn:#{isbn}")
+  # ⚖️ EVERY Google Books call goes through the one fuse. `cover_by_isbn/1` and
+  # `fulltext_candidates/1` used to call `make_request/1` bare — no fuse check,
+  # no melt — so on a quota-dead day (GB answers 429 for every call until the
+  # daily reset) each cover-gate candidate and each blurb rescue still paid a
+  # full doomed round trip per call, serially, inside the upload path, while
+  # the resolve path around them was already fast-failing. The multi-source
+  # cover list (metadata → GB → keyless covers.openlibrary.org) makes the
+  # fast-fail safe: a blown fuse just hands the next source the turn.
+  defp fused_google_books_request(url) do
+    case :fuse.ask(@google_books_fuse, :sync) do
+      :ok ->
+        case make_request(url) do
+          {:ok, body} ->
+            {:ok, body}
 
-    case make_request(url) do
-      {:ok, body} ->
-        parse_google_books(body)
+          {:error, reason} ->
+            Stacks.CircuitBreakers.melt(@google_books_fuse)
+            {:error, reason}
+        end
 
-      {:error, reason} ->
-        Stacks.CircuitBreakers.melt(@google_books_fuse)
-        {:error, reason}
+      :blown ->
+        {:error, :circuit_open}
     end
   end
 
