@@ -151,10 +151,17 @@ if [[ -n "${MODAL_TOKEN_ID:-}" ]] && [[ -n "${MODAL_TOKEN_SECRET:-}" ]] && comma
         for modal_app in "${MODAL_APP}" "${MODAL_DIALOGUE_APP}" "${MODAL_LLM_APP}"; do
             out="$(MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" MODAL_TOKEN_SECRET="${MODAL_TOKEN_SECRET}"                 python3 -m modal app stop --yes "${modal_app}" 2>&1)"                 && { echo "    Modal app ${modal_app} stopped."; continue; }
             # Measured wording: a missing app exits 1 with "No App with name
-            # '<x>' found in the '<env>' environment." (an already-stopped app
-            # exits 0 and lands in the success branch above).
+            # '<x>' found in the '<env>' environment." — and an already-stopped
+            # app ALSO exits 1, with "App is already stopped. (Stopped at <ts>
+            # by '<user>')." Measured live: a re-run reuses the run-id-derived
+            # app names, so its pre-deploy teardown meets the apps the previous
+            # attempt's cleanup already stopped, and treating that as a failure
+            # blocked every deploy-preview re-run. Gone and stopped are both
+            # the state this cleanup exists to reach, so both are passes.
             if grep -qiE "no app with name|not found|could not find" <<<"${out}"; then
                 echo "    Modal app ${modal_app} not found (already gone)."
+            elif grep -qi "already stopped" <<<"${out}"; then
+                echo "    Modal app ${modal_app} already stopped."
             else
                 echo "FAIL cleanup: could not stop Modal app ${modal_app}:" >&2
                 tail -3 <<<"${out}" >&2
