@@ -11,6 +11,6 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)/scripts/mcp"
 if [ ! -x .venv/bin/python ]; then
     python3 -m venv .venv
-    .venv/bin/pip install --quiet -r requirements.txt
+    .venv/bin/pip install --quiet --require-hashes -r requirements.lock
 fi
 exec .venv/bin/python -m unittest test_project_tools "$@"

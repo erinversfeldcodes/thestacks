@@ -438,7 +438,13 @@ jobs:
       - name: Install actionlint
         run: |
           mkdir -p "$HOME/.local/bin"
-          bash <(curl -sL https://raw.githubusercontent.com/rhysd/actionlint/5db9d9cde2f3deb5035dea3e45f0a9fff2f29448/scripts/download-actionlint.bash) 1.7.4 "$HOME/.local/bin"
+          # Tarball + checksum rather than the upstream installer script: the
+          # script is commit-pinned but still "download then run"; the binary
+          # release is pinned by version AND verified by hash before it runs.
+          curl -sfL -o /tmp/actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.4/actionlint_1.7.4_linux_amd64.tar.gz
+          echo "fc0a6886bbb9a23a39eeec4b176193cadb54ddbe77cdbb19b637933919545395  /tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C "$HOME/.local/bin" actionlint
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run actionlint
         # No-arg invocation auto-discovers .github/workflows/*.yml. Composite
@@ -788,9 +794,15 @@ jobs:
           python-version: ${{ needs.versions.outputs.python }}
       - name: Install suite dependencies
         run: |
-          pip3 install --quiet pyyaml
+          pip3 install --quiet --require-hashes -r .github/requirements/platform-suites.txt
           mkdir -p "$HOME/.local/bin"
-          bash <(curl -sL https://raw.githubusercontent.com/rhysd/actionlint/5db9d9cde2f3deb5035dea3e45f0a9fff2f29448/scripts/download-actionlint.bash) 1.7.4 "$HOME/.local/bin"
+          # Tarball + checksum rather than the upstream installer script: the
+          # script is commit-pinned but still "download then run"; the binary
+          # release is pinned by version AND verified by hash before it runs.
+          curl -sfL -o /tmp/actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.4/actionlint_1.7.4_linux_amd64.tar.gz
+          echo "fc0a6886bbb9a23a39eeec4b176193cadb54ddbe77cdbb19b637933919545395  /tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C "$HOME/.local/bin" actionlint
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       # ⛔ TWO OF THESE SUITES READ A GENERATED FILE THIS JOB NEVER PRODUCED.
       # `protojson_completeness_test.sh` and `never_serialized_test.sh` both
@@ -1174,7 +1186,7 @@ jobs:
           python3 scripts/gen_python_proto.py --language elixir
       - name: Install Modal
         # Must match apps/vision/requirements.txt (see deploy-preview's pin).
-        run: pip install modal==1.6.4
+        run: pip install --require-hashes -r .github/requirements/modal.txt
       - name: Migrate the gate database (the eval's budget check reads op.ai_spend)
         run: mix ecto.create && mix ecto.migrate
       - name: Deploy the vision image and score it against the baseline
@@ -1332,7 +1344,7 @@ jobs:
         # images whose baked 1.6.4 runtime produced containers that crash-looped
         # on `api_pb2 has no attribute 'ImageBuildStep'` and an SDK lookup that
         # fell back to output-scraping (observed live, 2026-12-23).
-        run: pip install modal==1.6.4
+        run: pip install --require-hashes -r .github/requirements/modal.txt
       - name: Generate proto artifacts for Docker builds
         run: |
           python3 scripts/gen_python_proto.py --language rust

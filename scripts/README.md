@@ -129,6 +129,7 @@ in code by" and check it before relying on it.
 | `scripts/lint-sql.sh` | `.github/workflows/ci.yml`, `justfile`, `scripts/ci.sh` |  |
 | `scripts/mcp/dod_templates.py` | `scripts/mcp/project_tools.py`, `scripts/mcp/test_project_tools.py` |  |
 | `scripts/mcp/project_tools.py` | `scripts/mcp/README.md`, `scripts/mcp/server.sh`, `scripts/mcp/test_project_tools.py`, `scripts/test-mcp.sh` |  |
+| `scripts/mcp/requirements.lock` | `.github/workflows/ci.yml`, `.github/workflows/dependabot-lock-autoregen.yml`, `.github/workflows/scheduled-dbt-refresh.yml`, `justfile` … |  |
 | `scripts/mcp/server.sh` | `.mcp.json`, `scripts/mcp/README.md`, `scripts/mcp/project_tools.py` |  |
 | `scripts/mcp/test_project_tools.py` | `scripts/test-mcp.sh` | Tests for project_tools MCP server helpers and tools. |
 | `scripts/parse-fly-image.py` | `.github/workflows/deploy-production.yml` |  |

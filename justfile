@@ -513,6 +513,30 @@ lock-vision:
     '
     echo "Regenerated apps/vision/requirements.lock + requirements-dev.lock"
 
+# Regenerate the hash-pinned locks the workflows and scripts install with
+# --require-hashes: modal + pyyaml (.github/requirements/), the scheduled dbt
+# refresh (dbt/requirements.lock), and the MCP server (scripts/mcp/). Compiled
+# in python:3.12-slim — the runners' python — for the same reason lock-vision
+# compiles in its canonical container: resolving elsewhere can change the
+# transitive set through environment markers. The .in / .txt sources stay the
+# human-edited files; run this after any bump so the locks don't drift.
+lock-workflow-pips:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    docker run --rm -v "$PWD":/repo -w /repo python:3.12-slim bash -c '
+      set -e
+      pip install --quiet --root-user-action=ignore --require-hashes -r .github/requirements/pip-tools.txt
+      pip-compile --quiet --generate-hashes --allow-unsafe --strip-extras \
+        --output-file .github/requirements/modal.txt .github/requirements/modal.in
+      pip-compile --quiet --generate-hashes --allow-unsafe --strip-extras \
+        --output-file .github/requirements/platform-suites.txt .github/requirements/platform-suites.in
+      pip-compile --quiet --generate-hashes --allow-unsafe --strip-extras \
+        --output-file dbt/requirements.lock dbt/requirements.txt
+      pip-compile --quiet --generate-hashes --allow-unsafe --strip-extras \
+        --output-file scripts/mcp/requirements.lock scripts/mcp/requirements.txt
+    '
+    echo "Regenerated modal.txt, platform-suites.txt, dbt/requirements.lock, scripts/mcp/requirements.lock"
+
 # Local observability stack: VictoriaMetrics + anonymous
 # Grafana so you can SEE the public dashboards populate with real data. Run
 # alongside Phoenix started with METRICS_SCRAPE_TOKEN=local-dev-metrics-token.
