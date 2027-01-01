@@ -8,6 +8,7 @@ ISBNS=(
 
 OL_FAILED=()
 GB_WARN=()
+BRAVE_WARN=()
 
 fetch_with_code() {
   local url="$1"
@@ -29,9 +30,17 @@ ol_fetch_with_retry() {
 
 check_open_library_search_endpoint() {
   local url="https://openlibrary.org/search.json?title=the+great+gatsby&fields=key,title,isbn&limit=1"
-  local response body http_code doc_count
-  response="$(fetch_with_code "${url}")"
-  http_code="${response##*$'\n'}"
+  local response body http_code doc_count attempt
+  # Retry like the ISBN check below does (ol_fetch_with_retry): a single
+  # connection blip read as HTTP 000 aborted a whole preview deploy while the
+  # ISBN check three lines later was riding out the same blip on its retries.
+  # Sustained outage still fails after three attempts, which is the point.
+  for attempt in 1 2 3; do
+    response="$(fetch_with_code "${url}")"
+    http_code="${response##*$'\n'}"
+    [[ "${http_code}" == "200" ]] && break
+    [[ "${attempt}" -lt 3 ]] && sleep 3
+  done
   body="${response%$'\n'*}"
 
   if [[ "${http_code}" != "200" ]]; then
@@ -86,10 +95,49 @@ check_google_books_volumes_endpoint() {
   return 0
 }
 
-echo "Preflight: endpoint health (OL search required, GB volumes advisory)..."
+check_brave_search_endpoint() {
+  # Advisory only — the writing-assistant public arm degrades to SearXNG and
+  # then to an honestly-ungrounded turn when Brave is out of credits, so a 402
+  # should be ANNOUNCED here, not excavated from fly logs mid-E2E (what it
+  # cost, twice, when the credits ran out on 2026-12-28). A healthy probe
+  # spends one query; an exhausted account's 402 spends nothing.
+  if [[ -z "${BRAVE_SEARCH_API_KEY:-}" ]]; then
+    echo "SKIP Brave Search  (BRAVE_SEARCH_API_KEY not set — public-source grounding runs SearXNG-only)"
+    return 0
+  fi
+
+  local url="https://api.search.brave.com/res/v1/web/search?q=test&count=1"
+  local response http_code
+  response="$(curl -sS -w '\n%{http_code}' --max-time 10 \
+    -H "Accept: application/json" \
+    -H "X-Subscription-Token: ${BRAVE_SEARCH_API_KEY}" \
+    "${url}" 2>/dev/null || printf '\n000')"
+  http_code="${response##*$'\n'}"
+
+  case "${http_code}" in
+    200)
+      echo "PASS Brave Search  web endpoint  ->  HTTP 200"
+      ;;
+    402)
+      echo "WARN preflight: Brave Search CREDITS EXHAUSTED — HTTP 402 (advisory only)."
+      echo "  The circuit melts on first contact; public-source grounding runs SearXNG-only this"
+      echo "  cycle and turns degrade to honestly-ungrounded when that also fails."
+      echo "  Credits regrant monthly — top up or check api-dashboard.search.brave.com."
+      BRAVE_WARN+=("credits-exhausted")
+      ;;
+    *)
+      echo "WARN preflight: Brave Search returned HTTP ${http_code} (advisory only)"
+      BRAVE_WARN+=("web-endpoint")
+      ;;
+  esac
+  return 0
+}
+
+echo "Preflight: endpoint health (OL search required, GB volumes + Brave advisory)..."
 echo
 check_open_library_search_endpoint || true
 check_google_books_volumes_endpoint
+check_brave_search_endpoint
 echo
 
 check_open_library() {
@@ -156,6 +204,10 @@ if (( ${#OL_FAILED[@]} > 0 )); then
   fi
   echo "Action: rerun the curl line above manually to confirm. If OL is down, either retry the deploy or escalate."
   exit 1
+fi
+
+if (( ${#BRAVE_WARN[@]} > 0 )); then
+  echo "Summary: Brave Search degraded: ${BRAVE_WARN[*]} (advisory, not blocking)."
 fi
 
 if (( ${#GB_WARN[@]} > 0 )); then

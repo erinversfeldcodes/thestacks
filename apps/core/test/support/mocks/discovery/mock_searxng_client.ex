@@ -14,12 +14,18 @@ defmodule Stacks.Discovery.MockSearxngClient do
   @behaviour Stacks.Discovery.SearxngClientBehaviour
 
   @impl true
-  def search(_query, _opts \\ []) do
+  def search(_query, opts \\ []) do
+    Process.put({__MODULE__, :search_opts}, Process.get({__MODULE__, :search_opts}, []) ++ [opts])
+
     case Process.get({__MODULE__, :response}) do
       nil -> {:ok, []}
       response -> response
     end
   end
+
+  @doc "The opts each search call carried, in order — proves a caller's budget actually crossed the seam."
+  @spec search_opts() :: [keyword()]
+  def search_opts, do: Process.get({__MODULE__, :search_opts}, [])
 
   @doc "Register a response to return for the next search call."
   @spec put_response({:ok, [map()]} | {:error, term()}) :: term()
@@ -31,5 +37,6 @@ defmodule Stacks.Discovery.MockSearxngClient do
   @spec clear() :: term()
   def clear do
     Process.delete({__MODULE__, :response})
+    Process.delete({__MODULE__, :search_opts})
   end
 end

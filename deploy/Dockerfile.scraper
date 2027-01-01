@@ -1,5 +1,5 @@
 # Chef stage — installs cargo-chef and musl toolchain once, reused by planner + builder
-FROM rust:1.98@sha256:271849e998ffce5776454bbf98c5dc21baafc854ff8e566197908d3aca9a81e8 AS chef
+FROM rust:1.100@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS chef
 
 # --locked pins cargo-chef's transitive deps (e.g. cargo-platform) to the
 # versions it was published with. Without this, cargo-platform 0.3.3 gets
@@ -25,7 +25,7 @@ COPY apps/scraper/ .
 RUN cargo build --release --target x86_64-unknown-linux-musl
 
 # Runtime stage
-FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 # hadolint ignore=DL3018
 RUN apk add --no-cache ca-certificates && addgroup -S -g 10001 stacks && adduser -S -u 10001 stacks -G stacks

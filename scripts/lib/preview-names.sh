@@ -42,6 +42,10 @@ derive_preview_names() {
     PREVIEW_GRAFANA_APP="stacks-grafana-pr-${PREVIEW_COMPONENT}"
     # shellcheck disable=SC2034
     PREVIEW_MODAL_APP="thestacks-vision-${PREVIEW_COMPONENT}"
+    # The preview deploys a Modal TRIPLE (deploy-stack.sh derives the same
+    # names); cleanup must know all three or two of them leak per preview.
+    PREVIEW_MODAL_DIALOGUE_APP="stacks-dialogue-${PREVIEW_COMPONENT}"
+    PREVIEW_MODAL_LLM_APP="stacks-llm-${PREVIEW_COMPONENT}"
     # shellcheck disable=SC2034
     PREVIEW_NEON_BRANCH="preview/${PREVIEW_COMPONENT}"
 }

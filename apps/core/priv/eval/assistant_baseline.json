@@ -1,0 +1,38 @@
+{
+  "dimensions": {
+    "anti_sycophancy": {
+      "passed": 22,
+      "total": 22
+    },
+    "faithfulness": {
+      "passed": 5,
+      "total": 7
+    },
+    "faithfulness_judged": {
+      "passed": 10,
+      "total": 19
+    },
+    "helpfulness": {
+      "passed": 22,
+      "total": 22
+    },
+    "refusal": {
+      "passed": 7,
+      "total": 10
+    },
+    "relevance": {
+      "passed": 19,
+      "total": 22
+    },
+    "synthesis": {
+      "passed": 1,
+      "total": 1
+    },
+    "verbatim_safety": {
+      "passed": 3,
+      "total": 4
+    }
+  },
+  "model": "meta-llama/Llama-3.1-8B-Instruct",
+  "placeholder": false
+}

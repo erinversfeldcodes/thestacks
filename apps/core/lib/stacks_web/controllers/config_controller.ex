@@ -13,16 +13,23 @@ defmodule StacksWeb.ConfigController do
 
   use CoreWeb, :controller
 
+  alias Stacks.WritingAssistant.Assistant
+
   @doc """
       GET /api/config — returns the frontend-visible feature-flag map.
 
-      Response: `{"ageGatingEnabled": <boolean>, "inviteOnly": <boolean>}` — the
-      flat-map contract established, one boolean per flag.
+      Response: `{"ageGatingEnabled": <boolean>, "inviteOnly": <boolean>,
+      "writingAssistantAvailable": <boolean>}` — the flat-map contract, one
+      boolean per flag. `writingAssistantAvailable` lets the editor present the
+      assistant as disabled-with-reason up front when its dialogue backend is
+      unconfigured or in a sustained outage, rather than inviting a turn that
+      can only refuse.
   """
   def show(conn, _params) do
     json(conn, %{
       ageGatingEnabled: Stacks.FeatureFlags.age_gating_enabled?(),
-      inviteOnly: Stacks.FeatureFlags.invite_only_registration?()
+      inviteOnly: Stacks.FeatureFlags.invite_only_registration?(),
+      writingAssistantAvailable: Assistant.dialogue_available?()
     })
   end
 end

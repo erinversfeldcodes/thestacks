@@ -342,6 +342,37 @@ defmodule Stacks.Books.CandidateScorerTest do
       assert_in_delta derivative, 3.5, 0.001
     end
 
+    test "a commentary hiding its marker in the SUBTITLE still ranks below the work" do
+      # Live case (cascade run 4, 2026-11-20): "Luminous Emptiness: a guide to
+      # the Tibetan Book of the Dead" outranked the actual Tibetan Book of the
+      # Dead on a clear-cover photo — the subtitle earned full overlap while
+      # the penalty, scanning only the two-word TITLE, never fired.
+      signals = %{title: "The Tibetan Book of the Dead", author: nil, raw_text: nil}
+
+      work =
+        {"9781855384125",
+         %{
+           title: "The Tibetan book of the dead",
+           subtitle: nil,
+           author: "Padma Sambhava",
+           subjects: []
+         }}
+
+      commentary =
+        {"9780834824782",
+         %{
+           title: "Luminous Emptiness",
+           subtitle: "A guide to the Tibetan Book of the Dead",
+           author: "Francesca Fremantle",
+           subjects: []
+         }}
+
+      assert {:ok, {_score, best_isbn, _meta}, _runner} =
+               CandidateScorer.pick_best([commentary, work], signals)
+
+      assert best_isbn == "9781855384125"
+    end
+
     test "no penalty when the SIGNAL title also carries the marker (user photographed an actual study guide)" do
       signals = %{
         title: "Study Guide: Klara and the Sun by Kazuo Ishiguro",
@@ -419,7 +450,14 @@ defmodule Stacks.Books.CandidateScorerTest do
       assert score < CandidateScorer.default_floor()
     end
 
-    test "author corroboration waives the floor" do
+    # ⚖️ CONTRACT CHANGE (was: "author corroboration waives the floor",
+    # unconditionally). A zero-affinity author-only match is a coin flip on
+    # work identity — the same author wrote "The Idiot" and "Either/Or" —
+    # and because the search ladder halts on the first acceptance, that
+    # coin flip PREEMPTED the cleaner query variants that find the right
+    # work. The waiver now demands some title kinship (see the tie-break
+    # describe below for the case that keeps it).
+    test "author corroboration alone cannot waive the floor for an unrelated title" do
       candidate = %{
         title: "Completely Different Title",
         subtitle: nil,
@@ -428,6 +466,20 @@ defmodule Stacks.Books.CandidateScorerTest do
       }
 
       signals = %{title: "Zork", author: "Jan Jarboe Russell", raw_text: nil}
+
+      assert {:floored, {_score, "9781451693669", _meta}, nil} =
+               CandidateScorer.pick_best([{"9781451693669", candidate}], signals)
+    end
+
+    test "author corroboration still waives the floor when no title was read" do
+      candidate = %{
+        title: "Completely Different Title",
+        subtitle: nil,
+        author: "Jan Jarboe Russell",
+        subjects: []
+      }
+
+      signals = %{title: nil, author: "Jan Jarboe Russell", raw_text: nil}
 
       assert {:ok, {_score, "9781451693669", _meta}, nil} =
                CandidateScorer.pick_best([{"9781451693669", candidate}], signals)
@@ -449,6 +501,105 @@ defmodule Stacks.Books.CandidateScorerTest do
 
       assert {:floored, {_score, "0812444647", _}, nil} =
                CandidateScorer.pick_best([{"0812444647", junk}], signals, floor: 3.25)
+    end
+  end
+
+  describe "pick_best/3 — marketing subtitles" do
+    # The two live CI failures, pinned: a wrong book whose SUBTITLE quotes
+    # the queried title ("From the bestselling author of THE IDIOT") was
+    # double-counted (title∪subtitle overlap + subtitle score) and OUTSCORED
+    # the exact-title right book. The true title must win.
+    test "a subtitle quoting the queried title cannot outscore the true title" do
+      signals = %{title: "The Idiot", author: "Elif Batuman", raw_text: nil}
+
+      sequel =
+        {"9781529191363",
+         %{
+           title: "Either/Or",
+           subtitle: "From the bestselling author of THE IDIOT",
+           author: "Elif Batuman",
+           subjects: ["Fiction"]
+         }}
+
+      the_book =
+        {"9781594205613",
+         %{title: "The Idiot", subtitle: nil, author: "Elif Batuman", subjects: ["Fiction"]}}
+
+      for candidates <- [[sequel, the_book], [the_book, sequel]] do
+        assert {:ok, {_s, "9781594205613", _m}, _} =
+                 CandidateScorer.pick_best(candidates, signals)
+      end
+    end
+
+    test "a true title living in the subtitle field still clears the floor" do
+      # The Hosseini-compilation shape: the work's own title sits in the
+      # SUBTITLE ("… / Kite Runner / …"). Scoping title_overlap to the title
+      # field must not orphan it — subtitle evidence still carries it.
+      signals = %{title: "The Kite Runner", author: "Khaled Hosseini", raw_text: nil}
+
+      compilation =
+        {"9781408868195",
+         %{
+           title: "Complete Khaled Hosseini",
+           subtitle: "And the Mountains Echoed / Kite Runner / Thousand Splendid Suns",
+           author: "Khaled Hosseini",
+           subjects: []
+         }}
+
+      assert {:ok, {score, "9781408868195", _m}, _} =
+               CandidateScorer.pick_best([compilation], signals)
+
+      assert score >= CandidateScorer.default_floor()
+    end
+  end
+
+  describe "pick_best/3 — the affinity tie-break" do
+    # The regression this pins: against the read "The Idiot" (author Batuman),
+    # "Idioten" (same work, Norwegian edition) and "Either/Or" (a DIFFERENT
+    # work by the same author) both overlap zero tokens and tie on the author
+    # component — and before the tie-break, catalogue ORDER picked the winner,
+    # measured flipping between machines. The fuzzy whole-title affinity must
+    # pick the same-work edition regardless of input order.
+    @signals %{title: "The Idiot", author: "Elif Batuman"}
+    @idioten {"9788203361873", %{title: "Idioten", author: "Elif Batuman"}}
+    @either_or {"9781594634727", %{title: "Either/Or", author: "Elif Batuman"}}
+
+    test "the same-work edition wins regardless of catalogue order" do
+      for candidates <- [[@idioten, @either_or], [@either_or, @idioten]] do
+        assert {:ok, {_score, "9788203361873", %{title: "Idioten"}}, _runner_up} =
+                 CandidateScorer.pick_best(candidates, @signals)
+      end
+    end
+
+    test "a higher total score still beats a higher affinity" do
+      exact = {"9780000000001", %{title: "The Idiot", author: "Elif Batuman"}}
+
+      assert {:ok, {_score, "9780000000001", _meta}, _} =
+               CandidateScorer.pick_best([@either_or, exact, @idioten], @signals)
+    end
+
+    test "a zero-affinity author match cannot waive the floor" do
+      # The Either/Or hole: same author, unrelated title. An author-only
+      # match must NOT buy acceptance when the read title shares no stems —
+      # the variant reads :not_found and the search ladder continues to the
+      # cleaner queries that find the right work.
+      assert {:floored, {_s, "9781594634727", _m}, _} =
+               CandidateScorer.pick_best([@either_or], @signals)
+    end
+
+    test "a noisy-but-kindred title keeps the waiver" do
+      # "Eras History" read off "Erasing History": shared stems, affinity > 0,
+      # so the author match still waives the floor for partial reads.
+      sig = %{title: "Eras History", author: "Jason Stanley"}
+      cand = {"9780593593974", %{title: "Erasing History", author: "Jason Stanley"}}
+      assert {:ok, {_s, "9780593593974", _m}, _} = CandidateScorer.pick_best([cand], sig)
+    end
+
+    test "untitled reads are unaffected (affinity is zero on both sides)" do
+      signals = %{title: nil, author: "Elif Batuman", raw_text: "either or elif batuman"}
+
+      assert {:ok, {_s, "9781594634727", _m}, _} =
+               CandidateScorer.pick_best([@either_or, @idioten], signals)
     end
   end
 end
