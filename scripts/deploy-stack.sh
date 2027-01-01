@@ -586,6 +586,65 @@ elif [[ "${PROD_MODE}" != 1 ]]; then
     echo "      gate that reads a newer table will fail rather than being misled."
 fi
 
+if [[ "${PROD_MODE}" == 1 ]]; then
+    echo ""
+    echo "==> Running prod migrations (before the eval gate and the image cutover)..."
+    # ⛔ THIS RUNS BEFORE THE VISION-EVAL GATE ON PURPOSE. The gate boots the app
+    # against production's own DATABASE_URL, and the budget guard on every vision
+    # call reads `op.ai_spend` — a table whose migration may ship in this same
+    # deploy. When this block ran after the gate, the gate ran one release's code
+    # against the previous release's schema, and the first table that bit
+    # (`op.ai_spend`) killed the whole prod deploy as "the eval COULD NOT RUN".
+    # The preview path above migrates its branch before the same gate for the
+    # same reason. The workflow captures the pre-migrate LSN before this script
+    # starts, so a rollback can still restore the database to its pre-deploy
+    # state; the migrations themselves are additive-only, so the old image keeps
+    # serving correctly against the migrated schema if anything later fails.
+    if [[ -z "${DATABASE_URL:-}" ]]; then
+        echo "FAIL deploy: DATABASE_URL is required for prod migrate (compose it before invoking deploy-stack.sh --production)"
+        exit 1
+    fi
+
+    # ── Warm up the Neon compute before migrating ──────────────────────────────
+    # Prod runs on Neon with autosuspend. The codegen + compiles above take long
+    # enough for the compute (last woken by the workflow's capture-LSN step) to
+    # scale to zero. `mix ecto.migrate`'s pool then can't establish a connection
+    # before its ~5s checkout timeout and the migration aborts with
+    # `DBConnection.ConnectionError: connection not available ... dropped from
+    # queue` (run 29206609072). A cold Neon compute takes a few seconds to wake
+    # on first connect, so poll `SELECT 1` with backoff until it answers — this
+    # wakes the compute and confirms connectivity before the heavier migrate.
+    if command -v psql &>/dev/null; then
+        echo "==> Warming up Neon compute (poll SELECT 1, up to 60s)..."
+        _warm_ok=0
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if psql "$DATABASE_URL" -q -t -A -c "SELECT 1" >/dev/null 2>&1; then
+                echo "    Neon compute responded on attempt ${attempt}"
+                _warm_ok=1
+                break
+            fi
+            echo "    attempt ${attempt}: compute not ready yet, retrying in 6s..."
+            sleep 6
+        done
+        if [[ "${_warm_ok}" != 1 ]]; then
+            echo "FAIL deploy: Neon compute did not accept a connection within ~60s — aborting before migrate (old image still serving traffic)"
+            exit 1
+        fi
+    else
+        echo "WARN: psql not found — skipping Neon warmup (migrate may hit a cold-start connection timeout)"
+    fi
+
+    if ! (cd "$REPO_ROOT/apps/core" && \
+            MIX_ENV=prod mix deps.get --only prod && \
+            MIX_ENV=prod mix compile && \
+            MIX_ENV=prod mix stacks.data.correct --apply && \
+            MIX_ENV=prod mix ecto.migrate); then
+        echo "FAIL deploy: prod data correction or migration failed — old image still serving traffic"
+        exit 1
+    fi
+    echo "PASS deploy: prod migrations applied"
+fi
+
 if ! vision_skipped && [[ -n "${MODAL_TOKEN_ID:-}" ]] && [[ -n "${MODAL_TOKEN_SECRET:-}" ]]; then
     MODAL_PYTHON=""
     if [[ -x "${REPO_ROOT}/apps/vision/.venv/bin/python3" ]] \
@@ -1318,54 +1377,6 @@ if [[ -f "$REPO_ROOT/scripts/gen-elm-proto.sh" ]]; then
 else
     echo "FAIL deploy: scripts/gen-elm-proto.sh not found"
     exit 1
-fi
-
-if [[ "${PROD_MODE}" == 1 ]]; then
-    echo ""
-    echo "==> Running prod migrations (before image cutover)..."
-    if [[ -z "${DATABASE_URL:-}" ]]; then
-        echo "FAIL deploy: DATABASE_URL is required for prod migrate (compose it before invoking deploy-stack.sh --production)"
-        exit 1
-    fi
-
-    # ── Warm up the Neon compute before migrating ──────────────────────────────
-    # Prod runs on Neon with autosuspend. The Docker build + deps compile above
-    # takes ~8 min, long enough for the compute (last woken by the capture-LSN
-    # step) to scale to zero. `mix ecto.migrate`'s pool then can't establish a
-    # connection before its ~5s checkout timeout and the migration aborts with
-    # `DBConnection.ConnectionError: connection not available ... dropped from
-    # queue` (run 29206609072). A cold Neon compute takes a few seconds to wake
-    # on first connect, so poll `SELECT 1` with backoff until it answers — this
-    # wakes the compute and confirms connectivity before the heavier migrate.
-    if command -v psql &>/dev/null; then
-        echo "==> Warming up Neon compute (poll SELECT 1, up to 60s)..."
-        _warm_ok=0
-        for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            if psql "$DATABASE_URL" -q -t -A -c "SELECT 1" >/dev/null 2>&1; then
-                echo "    Neon compute responded on attempt ${attempt}"
-                _warm_ok=1
-                break
-            fi
-            echo "    attempt ${attempt}: compute not ready yet, retrying in 6s..."
-            sleep 6
-        done
-        if [[ "${_warm_ok}" != 1 ]]; then
-            echo "FAIL deploy: Neon compute did not accept a connection within ~60s — aborting before migrate (old image still serving traffic)"
-            exit 1
-        fi
-    else
-        echo "WARN: psql not found — skipping Neon warmup (migrate may hit a cold-start connection timeout)"
-    fi
-
-    if ! (cd "$REPO_ROOT/apps/core" && \
-            MIX_ENV=prod mix deps.get --only prod && \
-            MIX_ENV=prod mix compile && \
-            MIX_ENV=prod mix stacks.data.correct --apply && \
-            MIX_ENV=prod mix ecto.migrate); then
-        echo "FAIL deploy: prod data correction or migration failed — old image still serving traffic"
-        exit 1
-    fi
-    echo "PASS deploy: prod migrations applied"
 fi
 
 echo ""
