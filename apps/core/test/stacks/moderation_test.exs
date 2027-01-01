@@ -647,6 +647,31 @@ defmodule Stacks.ModerationTest do
       end)
     end
 
+    test "a compare that exceeds its budget fails open instead of losing the book" do
+      Application.put_env(:core, :mock_cover_fetch, {:ok, Base.encode64("cover-bytes")})
+      Application.put_env(:core, :moderation_compare_budget_ms, 50)
+      on_exit(fn -> Application.delete_env(:core, :moderation_compare_budget_ms) end)
+
+      # Correct-but-LATE, and the late verdict would REJECT — so a green here
+      # proves the budget cut the call off and failed open. A broken budget
+      # lets the rejection land and the stored-book assertion goes red.
+      MockClient.put_response("compare", fn _payload ->
+        Process.sleep(400)
+        {:ok, %{"same_book" => false}}
+      end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          with_vision(title_only_candidate(), fn ->
+            assert {:ok, %{resolved: [_book]}} =
+                     Moderation.run_pipeline(%{image_b64: @test_image_b64})
+          end)
+        end)
+
+      assert log =~ "compare_budget_exceeded"
+      assert log =~ "FAIL-OPEN"
+    end
+
     test "keeps the book when no cover can be fetched from any source" do
       # :mock_cover_fetch unset -> every source's fetch errors -> the verdict
       # is :no_cover (NOT :error — exhausting sources is an answer, not an

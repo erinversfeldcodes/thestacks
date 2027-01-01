@@ -71,12 +71,12 @@ jobs:
       - name: Install dbt
         run: |
           set -euo pipefail
-          # From the same file setup.sh installs from, so the version building
-          # the production warehouse overnight is the version the models were
-          # developed against. An unpinned adapter upgrade is a silent change to
-          # what gets materialised, and this is the one place where that would
-          # surface as rows rather than as an error on someone's laptop.
-          pip install --quiet -r dbt/requirements.txt
+          # The hash-locked compile of the same pins setup.sh installs from
+          # (dbt/requirements.txt), so the version building the production
+          # warehouse overnight is the version the models were developed
+          # against — and every transitive wheel is verified by hash before it
+          # runs with warehouse credentials. Regenerate: `just lock-workflow-pips`.
+          pip install --quiet --require-hashes -r dbt/requirements.lock
           dbt --version
 
       # Resolve, build AND assert in ONE step, so the connection URI lives and

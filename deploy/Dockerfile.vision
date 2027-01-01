@@ -1,3 +1,6 @@
+# ⛔ Keep this python minor in step with apps/vision/Dockerfile and the
+# `just lock-vision` container — see the note atop apps/vision/Dockerfile for
+# what bumping it alone breaks.
 FROM python:3.14-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea54bca189ce14a6 AS runtime
 
 # pyzbar requires libzbar at runtime for barcode decoding.

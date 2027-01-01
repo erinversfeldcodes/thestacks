@@ -1,0 +1,6 @@
+# The Modal CLI/SDK version every workflow installs — ONE pin, compiled to the
+# hash-locked modal.txt that the workflows install with --require-hashes.
+# Upgrading: edit this pin, run `just lock-workflow-pips`, and keep it in step
+# with apps/vision/requirements.txt's modal pin (the vision-lock-drift job's
+# "modal pin must match requirements" check is the other half of this fact).
+modal==1.6.4

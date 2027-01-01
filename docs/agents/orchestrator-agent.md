@@ -218,7 +218,7 @@ Run this phase **before** planning whenever starting work on a new feature or ro
    ```
    Confirm the branch was created before proceeding.
 
-7. Proceed to Phase 1. The pre-push hook will create the GitHub issue and draft PR automatically on first push.
+7. Proceed to Phase 1. After the first push, create the GitHub issue and draft PR yourself (`gh issue create` from the issue file, `gh pr create --draft`) — no hook does this anymore.
 
 ---
 

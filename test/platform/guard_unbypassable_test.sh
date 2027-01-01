@@ -95,16 +95,25 @@ restore_victim() {
 trap 'restore_victim; rm -f "$BACKUP"' EXIT
 
 python3 - "$VICTIM" <<'PLANT'
+import re
 import sys
 
 path = sys.argv[1]
 src = open(path, encoding="utf-8").read()
-decl = "EXPECTED_ENTRIES = 5\n\nignore_block = re.search"
-assert src.count(decl) == 1, "anchor moved — this case would pass for the wrong reason"
-src = src.replace(decl, "ignore_block = re.search", 1)
+# ⚖️ The declaration's VALUE is matched by pattern, not hardcoded. The count is
+# owned by the suppression gate and changes with every suppression added or
+# removed — its 5 → 0 on 2027-01-01 broke this plant's previous literal anchor
+# and failed this case for a reason unrelated to what it checks. What this case
+# moves is the declaration's POSITION relative to the success exit; the numeral
+# is the one part of the line it must not care about. The STRUCTURE stays
+# asserted: the declaration directly above the block search, once.
+m = re.search(r"(EXPECTED_ENTRIES = \d+\n\n)(ignore_block = re\.search)", src)
+assert m, "anchor moved — this case would pass for the wrong reason"
+assert src.count(m.group(0)) == 1, "anchor ambiguous — the plant could land twice"
+src = src.replace(m.group(0), m.group(2), 1)
 anchor = "declared = set(entries)"
 assert src.count(anchor) == 1, "second anchor moved"
-src = src.replace(anchor, "EXPECTED_ENTRIES = 5\n\n" + anchor, 1)
+src = src.replace(anchor, m.group(1) + anchor, 1)
 open(path, "w", encoding="utf-8").write(src)
 PLANT
 

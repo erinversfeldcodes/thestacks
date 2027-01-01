@@ -42,12 +42,25 @@ _UPSTREAM_FAILURE_MESSAGE = "gpu container unavailable"
 
 # A warm A10G answers a 256-token turn in a few seconds; a cold one pays a
 # minute-plus model load. So if `/respond` has not answered within this budget,
-# the GPU is almost certainly cold-starting rather than slow — return a distinct
-# "warming" status (not a hard failure) and an estimate of when to retry, so the
-# caller shows a countdown instead of hanging on the full cold start.
+# the GPU is PROBABLY cold-starting rather than slow — but not certainly, which
+# is what the grace window below exists for.
 _WARMING_THRESHOLD_S = 30.0
 _WARMING_STATUS = 503
 _COLD_START_ESTIMATE_S = 120
+
+# ⛔ THE GRACE WINDOW RESCUES WARM GENERATIONS THE THRESHOLD WOULD MISREAD.
+# Measured live: a warm container generating a retrieval-heavy turn ran 31.3s,
+# was cancelled at the 30s line and misreported as "warming" — three turns in a
+# row, failing the chat turn each time while the model was healthy. At the
+# threshold the front door cannot tell a cold start from a slow generation, so
+# instead of cancelling it holds the SAME in-flight dispatch this much longer; a
+# warm overrun completes inside the grace and returns as a plain 200, and only a
+# true cold start falls through to the warming answer. The ceiling that caps the
+# pair: threshold + grace must stay under the core client's 45s receive timeout
+# (Stacks.AI.ModalDialogueClient.receive_timeout_ms/0) with headroom for the
+# network hop, or the client drops the connection before the front door can
+# answer at all. 30 + 10 = 40s, leaving 5s; test_dialogue_respond pins the sum.
+_GENERATION_GRACE_S = 10.0
 
 
 class RespondRequest(BaseModel):
@@ -162,25 +175,42 @@ async def respond(body: RespondRequest) -> RespondResponse | JSONResponse:
 
     On success the body is `{"text": ...}`. A dispatch failure maps to a
     non-200 carrying `{"error": ...}` rather than raising, so the core sees a
-    structured error it can classify and retry.
+    structured error it can classify and retry. A dispatch that outlives the
+    warm threshold is held (not cancelled) through the grace window, so a slow
+    warm generation still answers 200; only one that outlives both is reported
+    as a cold start warming.
     """
+    work = asyncio.ensure_future(
+        _complete(body.prompt, _clamp_max_tokens(body.max_tokens), body.user_id, body.system)
+    )
     try:
-        text = await asyncio.wait_for(
-            _complete(body.prompt, _clamp_max_tokens(body.max_tokens), body.user_id, body.system),
-            timeout=_WARMING_THRESHOLD_S,
-        )
+        try:
+            text = await asyncio.wait_for(asyncio.shield(work), timeout=_WARMING_THRESHOLD_S)
+        except TimeoutError:
+            # Cold start or warm-generation overrun — indistinguishable from here.
+            # The shield kept `work` running, so the same generation gets the
+            # grace window to finish. Logged so overruns are countable in the
+            # app's logs: a frequent overrun means the threshold is mis-set.
+            logger.warning(
+                "dialogue turn past the %.0fs warm threshold - holding %.0fs grace",
+                _WARMING_THRESHOLD_S,
+                _GENERATION_GRACE_S,
+            )
+            text = await asyncio.wait_for(asyncio.shield(work), timeout=_GENERATION_GRACE_S)
     except TimeoutError:
-        # Too slow to be a warm turn → the GPU is cold-starting. Our dispatch was
-        # just cancelled, so re-trigger the wake (fire-and-forget) to keep the
-        # container loading, and tell the caller it is WARMING with a retry
-        # estimate — distinct from a hard failure, so the UI counts down instead
-        # of showing an error.
+        # Too slow even with the grace → the GPU is cold-starting. Drop our
+        # dispatch, re-trigger the wake (fire-and-forget) to keep the container
+        # loading, and tell the caller it is WARMING with a retry estimate —
+        # distinct from a hard failure, so the UI counts down instead of
+        # showing an error.
+        work.cancel()
         await _warmup_best_effort()
         return JSONResponse(
             status_code=_WARMING_STATUS,
             content={"error": "warming", "retry_after_seconds": _COLD_START_ESTIMATE_S},
         )
     except Exception:
+        work.cancel()
         logger.exception("dialogue dispatch failed")
         return JSONResponse(
             status_code=_UPSTREAM_FAILURE_STATUS,

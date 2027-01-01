@@ -1,0 +1,4 @@
+# The platform shell suites' extractors `import yaml` to parse workflow files.
+# Compiled to the hash-locked platform-suites.txt the CI job installs with
+# --require-hashes. Regenerate with `just lock-workflow-pips`.
+pyyaml

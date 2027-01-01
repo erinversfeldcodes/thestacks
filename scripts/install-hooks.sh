@@ -35,8 +35,7 @@ install_hook() {
 
 echo "Installing git hooks..."
 install_hook "pre-commit"
-install_hook "pre-push"
-echo "Done. Use 'git commit --no-verify' / 'git push --no-verify' to skip hooks."
+echo "Done. Use 'git commit --no-verify' to skip hooks."
 
 echo ""
 echo "Ensuring Claude Code hook scripts are executable..."

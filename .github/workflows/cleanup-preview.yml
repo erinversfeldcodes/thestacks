@@ -59,7 +59,7 @@ jobs:
       # reports the app as already cleaned up. 24 orphaned vision apps
       # accumulated that way, the oldest from 20 July.
       - name: Install Modal
-        run: pip install modal==1.5.2
+        run: pip install --require-hashes -r .github/requirements/modal.txt
 
       - name: Tear down preview for closed PR branch
         env:
@@ -105,7 +105,7 @@ jobs:
       # gone". Pinned to the same version as that job so the two cannot drift
       # into disagreeing about the CLI's behaviour.
       - name: Install Modal
-        run: pip install modal==1.5.2
+        run: pip install --require-hashes -r .github/requirements/modal.txt
 
       - name: Sweep preview orphans
         run: bash scripts/sweep-preview-orphans.sh

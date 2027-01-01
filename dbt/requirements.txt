@@ -1,8 +1,9 @@
 # The dbt version this project's models are developed and tested against.
 #
 # ONE PIN, TWO CONSUMERS  `setup.sh` installs from here into `.venv-tools/`, and
-# .github/workflows/scheduled-dbt-refresh.yml installs from here before building
-# the deployed warehouse. Before this file existed, `setup.sh` installed
+# .github/workflows/scheduled-dbt-refresh.yml installs requirements.lock — the
+# hash-pinned compile of THIS file (regenerate with `just lock-workflow-pips`
+# after any bump here) — before building the deployed warehouse. Before this file existed, `setup.sh` installed
 # `dbt-postgres` unpinned — so the version a developer tested against was
 # whatever pip resolved on the day they ran setup, and a workflow pinning
 # anything at all would have been pinning a version nobody had run the models

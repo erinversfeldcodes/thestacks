@@ -154,8 +154,18 @@ fi
 
 test_case "dbt_version_pinned_once" "the workflow and setup.sh install the same dbt"
 assert_path_exists "$REPO_ROOT/dbt/requirements.txt" "the pin file exists"
-assert_contains "$WF" "pip install --quiet -r dbt/requirements.txt" \
-    "the workflow installs from the pin file"
+# The workflow installs the hash-locked COMPILE of the pin file, not the pin
+# file itself — runs with warehouse credentials verify every wheel by hash.
+assert_path_exists "$REPO_ROOT/dbt/requirements.lock" "the lock (the pin file's compile) exists"
+assert_contains "$WF" "pip install --quiet --require-hashes -r dbt/requirements.lock" \
+    "the workflow installs from the hash-locked compile of the pin file"
+# The lock is only the pin file's compile if it agrees on the versions: every
+# `pkg==ver` in requirements.txt must appear verbatim in the lock, or a bump
+# edited one file and the nightly refresh quietly runs the other's dbt.
+while IFS= read -r pin; do
+    assert_contains "$(cat "$REPO_ROOT/dbt/requirements.lock")" "$pin" \
+        "the lock carries the pin file's ${pin%%==*} version (regenerate: just lock-workflow-pips)"
+done < <(grep -E '^[a-zA-Z0-9_-]+==' "$REPO_ROOT/dbt/requirements.txt")
 assert_contains "$(cat "$REPO_ROOT/setup.sh" 2>/dev/null)" "dbt/requirements.txt" \
     "setup.sh installs from the same pin file, so a developer's dbt matches production's"
 

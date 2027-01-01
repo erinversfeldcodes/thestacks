@@ -866,11 +866,41 @@ defmodule Stacks.Moderation do
     end
   end
 
+  # ⛔ THE COMPARE CARRIES ITS OWN BUDGET, OR ONE WEDGED CALL EATS THE BOOK.
+  # The vision client's ceiling (AIClient.receive_timeout_ms/0, ~330s) is sized
+  # for a cold-start /analyze, and the candidate task's kill in the resolver
+  # fan-out fires at that SAME ceiling — so a hung /compare never reached the
+  # fail-open clause below: the task was killed first and a correctly-resolved
+  # book was dropped as :task_exit (observed live: the mixed_text eval fixture
+  # resolved all five candidates and lost one to a single 330s compare hang).
+  # A warm compare answers in 2–10s; at 30s the hang reads as the infra fault
+  # it is and fails open like every other cover fault — the book stores
+  # unexamined instead of vanishing.
+  @compare_budget_ms 30_000
+
+  @doc false
+  def compare_budget_ms do
+    Application.get_env(:core, :moderation_compare_budget_ms, @compare_budget_ms)
+  end
+
   defp vlm_compare(cover_b64, context) do
-    case AIClient.compare_covers(context[:image_b64], cover_b64) do
-      {:ok, true} -> :same
-      {:ok, false} -> :different
-      other -> log_fail_open("VLM compare", other)
+    photo_b64 = context[:image_b64]
+
+    task =
+      Task.async(fn ->
+        try do
+          AIClient.compare_covers(photo_b64, cover_b64)
+        rescue
+          e -> {:error, e}
+        end
+      end)
+
+    case Task.yield(task, compare_budget_ms()) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:ok, true}} -> :same
+      {:ok, {:ok, false}} -> :different
+      {:ok, other} -> log_fail_open("VLM compare", other)
+      {:exit, reason} -> log_fail_open("VLM compare", {:exit, reason})
+      nil -> log_fail_open("VLM compare", :compare_budget_exceeded)
     end
   end
 
