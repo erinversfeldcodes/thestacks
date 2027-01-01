@@ -87,7 +87,7 @@ in code by" and check it before relying on it.
 | `scripts/check-unbounded-sweeps.sh` | `scripts/lint-elixir.sh`, `test/platform/unbounded_sweeps_test.sh` | A retention sweep whose cost grows with how long it has been failing cannot |
 | `scripts/check-version-drift.sh` | `justfile`, `scripts/ci.sh` |  |
 | `scripts/check-workflow-health.sh` | `.github/workflows/workflow-health.yml`, `test/platform/workflow_health_test.sh` | A workflow nobody's pull request depends on can stay red indefinitely. |
-| `scripts/ci.sh` | `e2e/tests/rate-limit.spec.ts`, `justfile`, `scripts/check-tracker-refs.sh`, `scripts/hooks/lib/post-deployed-e2e-to-pr.sh` … |  |
+| `scripts/ci.sh` | `e2e/tests/rate-limit.spec.ts`, `justfile`, `scripts/check-tracker-refs.sh`, `scripts/lib/python-tools.sh` … |  |
 | `scripts/classify-credential-rewrite-equivalence.sh` | _manual: Evidence over three fixed commits, not a gate. It classifies every credential rewrite in the one-builder migration against a table of equivalences; its corpus is historical and the question it answers can only be asked once, so wiring it into CI would re-run a settled measurement forever. ⚠️ The standing protection for the same property WAS check-credential-origin.sh, which is now deleted: every request in the client is a RequestSpec whose url is an Api.Url.SameOriginUrl, so the property that script parsed for is checked by the compiler on every build. frontend/tests/ApiRequestHeadersTest.elm still runs and covers the header half._ | Every credential rewrite in the one-builder migration, classified against a |
 | `scripts/cleanup-preview.sh` | `.github/workflows/ci.yml`, `.github/workflows/cleanup-preview.yml`, `scripts/ci.sh`, `scripts/deploy-preview.sh` | scripts/cleanup-preview.sh — destroy EVERYTHING deploy-preview.sh creates |
 | `scripts/dashboard-emission-gate.sh` | `.github/workflows/ci.yml` |  |
@@ -108,13 +108,8 @@ in code by" and check it before relying on it.
 | `scripts/generate-textures.py` | `justfile` | Generate cinematic textures and assets for The Stacks WebGL bookshelf. |
 | `scripts/generated-file-class.sh` | `scripts/gen-elm-proto.sh`, `scripts/gen_python_proto.py` |  |
 | `scripts/hooks/lib/check-issue-evidence.sh` | `scripts/hooks/lib/pre-stop-lint.sh` |  |
-| `scripts/hooks/lib/create-issue-and-pr.sh` | `scripts/hooks/pre-push` | shellcheck source=scripts/hooks/lib/issue-file.sh |
-| `scripts/hooks/lib/issue-file.sh` | `scripts/hooks/lib/create-issue-and-pr.sh` |  |
-| `scripts/hooks/lib/post-deployed-e2e-to-pr.sh` | `.github/workflows/ci.yml` |  |
 | `scripts/hooks/lib/pre-stop-lint.sh` | `.claude/settings.json` |  |
-| `scripts/hooks/lib/update-pr-ci.sh` | `scripts/hooks/lib/post-deployed-e2e-to-pr.sh`, `scripts/hooks/pre-push` |  |
 | `scripts/hooks/pre-commit` | `scripts/install-hooks.sh` | pre-commit — Git pre-commit hook: lint gate on staged files. |
-| `scripts/hooks/pre-push` | `.github/workflows/ci.yml`, `scripts/install-hooks.sh`, `test/platform/ci_gate_reachability_test.sh` | pre-push hook — runs before every `git push`. |
 | `scripts/install-flyctl.sh` | `justfile` |  |
 | `scripts/install-hooks.sh` | `justfile` |  |
 | `scripts/lib/blank-shell-data.py` | `scripts/check-cli-stub-provenance.sh`, `scripts/check-guard-is-unbypassable.sh`, `scripts/check-sigpipe-hazards.sh`, `test/platform/sigpipe_hazard_gate_test.sh` | Blank out the parts of a shell script that are DATA, keeping line numbers. |

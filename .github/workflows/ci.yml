@@ -11,107 +11,7 @@ permissions:
   pull-requests: write
 
 jobs:
-  gate-pre-push-report:
-    # ⛔ BOT ACTORS ARE ADMITTED, because they cannot satisfy this gate and the
-    # result was that an entire PR category received ZERO CI jobs and reported
-    # GREEN. Measured on run 39308930602 (a dependabot action-SHA bump): this
-    # gate ran and SUCCEEDED, `proceed` was false, `changes` skipped, all 22
-    # dependent jobs skipped, and the run's own conclusion was "success".
-    #
-    # The gate reads a `ci-summary` sentinel out of the PR description, which the
-    # local pre-push hook writes. Dependabot authors its own body and has no such
-    # block, so `block_is_green` could never pass for it — a standing condition
-    # rather than an occasional slip.
-    #
-    # ⚠️ Why this is the dangerous category to lose rather than a generic gap:
-    # dependabot's job HERE is bumping pinned action SHAs, which is precisely the
-    # change class that silently breaks a workflow — and the lane that would
-    # notice was the skipped one. First execution was therefore post-merge, with
-    # the breakage already on the default branch.
-    #
-    # Skipping this gate hands those PRs the full suite, because `changes` admits
-    # `result == 'skipped'` on its first arm. The precedent for naming the actor
-    # is already in this file on the vision-lock-drift job.
-    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    outputs:
-      proceed: ${{ steps.check.outputs.proceed }}
-    permissions:
-      pull-requests: read
-    steps:
-      - name: Check pre-push report on PR description
-        id: check
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          body="$(gh pr view "$PR_NUMBER" --json body --jq '.body')"
-
-          extract_block() {
-              local start="$1" end="$2"
-              awk -v s="$start" -v e="$end" '
-                  $0 ~ s { f=1; next }
-                  $0 ~ e { f=0 }
-                  f
-              ' <<< "$body"
-          }
-
-          block_is_green() {
-              local label="$1" block="$2"
-              if [[ -z "$block" ]]; then
-                  echo "Gate: ${label} block missing or empty in PR description"
-                  return 1
-              fi
-              if grep -q '❌' <<< "$block"; then
-                  echo "Gate: ${label} block has at least one ❌"
-                  return 1
-              fi
-              if ! grep -q '✅' <<< "$block"; then
-                  echo "Gate: ${label} block has no ✅ rows (likely a 'skipped' sentinel)"
-                  return 1
-              fi
-              return 0
-          }
-
-          ci_block="$(extract_block '<!-- ci-summary-start -->' '<!-- ci-summary-end -->')"
-
-          proceed=true
-          block_is_green "ci-summary" "$ci_block" || proceed=false
-
-          echo "proceed=${proceed}" >> "$GITHUB_OUTPUT"
-
-          if [[ "$proceed" == "true" ]]; then
-              echo "Gate: pre-push report is fully green; CI will proceed."
-              exit 0
-          fi
-
-          # ⛔ FAIL, rather than succeeding with a false output. This job used to
-          # exit 0 either way and let 22 downstream jobs resolve to `skipped`,
-          # which is how a whole PR category went un-tested while its run
-          # reported "success" — twenty grey skips say nothing on a PR page.
-          #
-          # ⚠️ The behaviour that matters has NOT changed: CI still does not run
-          # when the pre-push report is not green, which is the point of the
-          # sentinel. What changes is that the PR now says so in red instead of
-          # looking passed. "CI did not run" and "CI ran and was fine" must not
-          # render identically.
-          echo "::error title=CI did not run::The ci-summary block in this PR's" \
-               "description is missing, empty, or not green, so every dependent job" \
-               "was skipped. This is NOT a passing CI run."
-          echo "Gate: pre-push report not all green; CI skipped remaining jobs."
-          echo "Push without skipping the local hook (don't pass --no-verify) and"
-          echo "ensure ci-summary lands green to trigger a CI run."
-          exit 1
-
   versions:
-    needs: gate-pre-push-report
-    if: |
-      always() &&
-      (needs.gate-pre-push-report.result == 'skipped' ||
-       (needs.gate-pre-push-report.result == 'success' &&
-        needs.gate-pre-push-report.outputs.proceed == 'true'))
     runs-on: ubuntu-latest
     outputs:
       otp: ${{ steps.v.outputs.otp }}
@@ -134,12 +34,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   changes:
-    needs: gate-pre-push-report
-    if: |
-      always() &&
-      (needs.gate-pre-push-report.result == 'skipped' ||
-       (needs.gate-pre-push-report.result == 'success' &&
-        needs.gate-pre-push-report.outputs.proceed == 'true'))
     runs-on: ubuntu-latest
     outputs:
       elixir: ${{ steps.filter.outputs.elixir }}
@@ -1774,9 +1668,3 @@ jobs:
           bash scripts/cleanup-preview.sh \
             --branch "${GITHUB_HEAD_REF:-preview}" \
             --neon-branch-name "${NEON_BRANCH:-}" || true
-      - name: Post deployed E2E results to PR
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: scripts/hooks/lib/post-deployed-e2e-to-pr.sh

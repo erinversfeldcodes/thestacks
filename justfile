@@ -352,8 +352,8 @@ deploy-preview:
 # WHY THIS EXISTS: shells WITHOUT direnv active — git hooks, CI, and AI coding
 # agents whose non-interactive Bash never triggers `.envrc` — fall back to a
 # SYSTEM Elixir (e.g. Homebrew 1.18/1.19/OTP 28). Compiling `_build` with the
-# system toolchain and then loading those beams under the flake toolchain (as the
-# pre-push hook and CI do via `nix develop`) corrupts `_build` ("corrupt atom
+# system toolchain and then loading those beams under the flake toolchain (as
+# CI does via `nix develop`) corrupts `_build` ("corrupt atom
 # table" on core modules, stale/again-missing dialyzer PLTs). The fix is to run
 # every Elixir/mix/iex command — and the `verify`/`ci` recipes — through the SAME
 # pinned shell. Examples:

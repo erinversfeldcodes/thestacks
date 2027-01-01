@@ -45,7 +45,6 @@ SUITES=(
     "$HERE/csrf_clients_gate_test.sh"
     "$HERE/sigpipe_hazard_gate_test.sh"
     "$HERE/cli_stub_provenance_test.sh"
-    "$HERE/ci_gate_reachability_test.sh"
     "$HERE/guard_unbypassable_test.sh"
     "$HERE/status_after_substitution_test.sh"
     "$HERE/exclusion_tags_have_runners_test.sh"
@@ -99,7 +98,7 @@ SUITES=(
 # population is the exact shape `check-deployed-posture.sh` records as mandatory,
 # retrofitted there from a real regression. The count changes only when someone
 # adds or removes a suite — a reviewable decision; a silent shrink is not.
-EXPECTED_SUITES=70
+EXPECTED_SUITES=69
 if [[ "${#SUITES[@]}" -ne "$EXPECTED_SUITES" ]]; then
     printf '# SUITE COUNT DRIFT: SUITES holds %d, EXPECTED_SUITES declares %d.\n' \
         "${#SUITES[@]}" "$EXPECTED_SUITES"
