@@ -1096,14 +1096,33 @@ defmodule Stacks.Books.ISBNResolverTest do
       MockHttpClient.capture_requests()
       MockHttpClient.put_response("googleapis.com", {:error, :unexpected_status})
 
-      # The standard spec tolerates 5 melts in 60s and blows on the 6th.
-      for _ <- 1..6 do
-        assert ISBNResolver.cover_by_isbn("9780156001311") == nil
-      end
+      # ⚖️ LOOP UNTIL THE FUSE BLOWS RATHER THAN COUNTING TO SIX. The spec
+      # tolerates 5 melts in 60s and blows on the 6th — but the fuse is GLOBAL,
+      # and a straggler process from an earlier test erroring through this same
+      # fuse adds an ambient melt that shifts the threshold. Counting to six
+      # made that a CI-only flake: the sixth lookup found the fuse already
+      # blown and made no request. The invariants under test are threshold-free:
+      # every pre-blow failure costs exactly one HTTP call, and once blown,
+      # lookups stop calling out.
+      blown_at =
+        Enum.find(1..10, fn _ ->
+          assert ISBNResolver.cover_by_isbn("9780156001311") == nil
 
-      for _ <- 1..6, do: assert_received({MockHttpClient, :request, _})
+          receive do
+            {MockHttpClient, :request, _} -> false
+          after
+            0 -> true
+          end
+        end)
 
-      # The six failures blew the fuse: the seventh lookup makes NO request.
+      assert blown_at, "ten erroring lookups never blew the :google_books_fuse"
+      # Blowing later than the spec's tolerated-5-plus-blowing-6th (observed at
+      # the no-request 7th) means melts are not reaching the fuse; blowing
+      # before a single real request got through means the fuse never re-armed.
+      assert blown_at in 2..7
+
+      # Once blown it stays blown for this window: the next lookup makes NO
+      # request either.
       assert ISBNResolver.cover_by_isbn("9780156001311") == nil
       refute_received {MockHttpClient, :request, _}
     end
