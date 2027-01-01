@@ -108,14 +108,39 @@ src = buf_yaml.read_text(encoding="utf-8")
 # fail-open enumerates what each BRANCH does, and both defects lived on a PATH
 # rather than in a branch — there a missing `else`, here an early exit above
 # the guard. There is nothing to read in either case.
-# ⚖️ 4 → 5 on 2026-11-25: blog.proto joined FIELD_SAME_CARDINALITY. Its
-# `BookAssociation.confidence` gained `optional` (explicit presence) so an
-# unscored association is distinguishable from a scored 0.0; time-boxed, it goes
-# when this branch lands on the default branch (same trigger as the other four).
-EXPECTED_ENTRIES = 5
+# ⚖️ 5 → 0 on 2027-01-01: all five entries were time-boxed to one branch and
+# became spent the day it merged — `buf breaking` compares against the default
+# branch, so post-merge each flagged nothing. The zero state is the resting
+# state this gate drives toward; the next suppression added bumps this count in
+# the same change.
+EXPECTED_ENTRIES = 0
 
 ignore_block = re.search(r"^  ignore_only:\n((?:.*\n)*?)(?=^\S|\Z)", src, re.M)
 if not ignore_block:
+    # ⛔ THE ZERO STATE NEEDS THE SAME MIS-INDENT GUARD AS THE POPULATED ONE.
+    # With EXPECTED_ENTRIES = 0, "no block exists" and "a block the parse cannot
+    # see" would otherwise print the same OK — and re-indenting `ignore_only` by
+    # one space is valid YAML, invisible to the regex above, and MEASURED to
+    # fail open exactly this way when the count sat below the parse. Comments
+    # are stripped first: the prose in buf.yaml names `ignore_only` while
+    # explaining its absence, and a gate that greps its own commentary reports
+    # the banning prose as the banned thing.
+    non_comment = "\n".join(
+        line for line in src.split("\n") if not line.lstrip().startswith("#")
+    )
+    if "ignore_only" in non_comment:
+        print(
+            f"FAIL: no `breaking.ignore_only` block parsed out of {buf_yaml}, but the file "
+            f"names one outside comments.",
+            file=sys.stderr,
+        )
+        print(
+            "       The suppressions it carries are still live for buf while invisible to this\n"
+            "       gate. Re-indenting the block by one space is enough to cause this, and the\n"
+            "       file stays valid YAML. Nothing was checked. This is a refusal, not a pass.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
     if EXPECTED_ENTRIES == 0:
         print("OK: no breaking.ignore_only block, and none is expected — nothing to police.")
         raise SystemExit(0)
@@ -300,19 +325,11 @@ if spent:
 # number changes only when someone decides to change the proto, so it belongs
 # in the diff rather than inside slack.
 EXPECTED_PER_ENTRY = {
-    # Four Classify/Extract/Associate message deletions plus three more in the
-    # same deletion event.
-    ("MESSAGE_NO_DELETE", "stacks/internal/v1/vision.proto"): 7,
-    # `AssociationStatus`.
-    ("ENUM_NO_DELETE", "stacks/internal/v1/vision.proto"): 1,
-    # Twelve datetimes moved from `string` to google.protobuf.Timestamp.
-    ("FIELD_SAME_TYPE", "stacks/common/v1/writing_assistant.proto"): 12,
-    # Those same twelve gaining explicit presence, plus `shelf` and `comment`
-    # gaining `optional`.
-    ("FIELD_SAME_CARDINALITY", "stacks/common/v1/writing_assistant.proto"): 14,
-    # `BookAssociation.confidence` gaining `optional` (explicit presence) so an
-    # unscored association is distinguishable from a scored 0.0.
-    ("FIELD_SAME_CARDINALITY", "stacks/common/v1/blog.proto"): 1,
+    # Empty while ignore_only is empty. Every suppression added to buf.yaml gets
+    # its (rule, file) keyed here with the number of violations it was created
+    # to cover, in the same change — the last population (vision.proto deletions,
+    # writing_assistant/blog presence changes) was removed 2027-01-01 when the
+    # branch it covered merged and every entry went spent.
 }
 
 miscounted = []

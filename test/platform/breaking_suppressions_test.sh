@@ -76,6 +76,39 @@ restore_one() {
 restore_buf() { restore_one "$BUF_BACKUP" "$BUF_YAML"; }
 restore_wa() { restore_one "$WA_BACKUP" "$WA_PROTO"; }
 
+# ⚖️ THE COMMITTED TREE CARRIES NO ignore_only BLOCK — the zero state is the
+# gate's resting state since the last time-boxed batch went spent and was
+# removed — so every scenario below PLANTS a whole block (anchored on the
+# `breaking.use` stanza), together with whatever real proto violation makes its
+# entries load-bearing. Leaning on live entries is what this suite did until
+# the last of them was deleted, at which point half its cases asserted on
+# state that no longer existed.
+plant_block() {
+    python3 - "$BUF_YAML" "$1" <<'PLANT'
+import sys
+
+path, body = sys.argv[1], sys.argv[2]
+src = open(path, encoding="utf-8").read()
+needle = "breaking:\n  use:\n    - FILE\n"
+assert src.count(needle) == 1, "anchor moved — these cases would pass for the wrong reason"
+open(path, "w", encoding="utf-8").write(
+    src.replace(needle, needle + "  ignore_only:\n" + body + "\n", 1)
+)
+PLANT
+}
+
+plant_field_type_change() {
+    python3 - "$WA_PROTO" "$1" <<'EXTRA'
+import sys
+
+path, field = sys.argv[1], sys.argv[2]
+src = open(path, encoding="utf-8").read()
+needle = f"  string {field} = "
+assert src.count(needle) == 1, "anchor moved — this case would pass for the wrong reason"
+open(path, "w", encoding="utf-8").write(src.replace(needle, f"  int64 {field} = ", 1))
+EXTRA
+}
+
 # ⚠️ BOTH planted files are in the trap, not just the one that had it. The proto
 # plant was restored inline only, so an early exit left a tracked proto file
 # modified — residue rather than truncation, but residue the next suite in
@@ -89,39 +122,37 @@ run_gate() {
 
 # --- the real tree: every suppression is load-bearing ----------------------
 
-test_case "the_real_tree_has_no_spent_suppression" "each entry covers a violation that exists"
+test_case "the_real_tree_has_no_spent_suppression" "the committed zero state is clean and deliberate"
 run_gate
 assert_exit_zero "$RC" "the gate passes over buf.yaml as it stands"
-assert_contains "$OUT" "load-bearing" "and says how many entries it checked"
-assert_contains "$OUT" "violation(s)" "and how many violations it matched them against"
+assert_contains "$OUT" "nothing to police" "and says the empty block is the expected state"
 
 # --- a spent suppression is refused ----------------------------------------
 
 # ⛔ The planted red, and the case that caught the vacuous implementation.
 # `social.proto` has no breaking violations at all — the baseline passes without
-# it suppressed — so an entry for it is definitionally spent.
+# it suppressed — so an entry for it is definitionally spent. The scenario also
+# plants a REAL violation (title: string→int64) with a load-bearing entry
+# covering it, because with zero violations the anti-vacuity floor fires first
+# (an empty result is indistinguishable from a failed buf run) and this case
+# would pass on the wrong refusal.
 #
 # ⚠️ The gate's declared entry count has to move with the plant, or the count
 # check fires first and this case passes on the wrong refusal. Driven through a
 # COPY of the gate with the count bumped, so the committed gate is untouched.
 PLANTED_GATE="$(mktemp)"
-sed 's/^EXPECTED_ENTRIES = 5$/EXPECTED_ENTRIES = 6/' "$GATE" > "$PLANTED_GATE"
-if grep -q 'EXPECTED_ENTRIES = 6' "$PLANTED_GATE"; then
+sed 's/^EXPECTED_ENTRIES = 0$/EXPECTED_ENTRIES = 2/' "$GATE" > "$PLANTED_GATE"
+if grep -q 'EXPECTED_ENTRIES = 2' "$PLANTED_GATE"; then
     _record_pass "the copy's declared count was bumped, so the count check will not fire first"
 else
     _record_fail "could not bump the count — this case would pass on the wrong refusal"
 fi
 
-python3 - "$BUF_YAML" <<'PLANT'
-import sys
-
-path = sys.argv[1]
-src = open(path, encoding="utf-8").read()
-needle = "    FIELD_SAME_CARDINALITY:\n      - stacks/common/v1/writing_assistant.proto"
-assert src.count(needle) == 1, "anchor moved — this case would pass for the wrong reason"
-src = src.replace(needle, needle + "\n      - stacks/common/v1/social.proto", 1)
-open(path, "w", encoding="utf-8").write(src)
-PLANT
+plant_field_type_change title
+plant_block "    FIELD_SAME_TYPE:
+      - stacks/common/v1/writing_assistant.proto
+    FIELD_SAME_CARDINALITY:
+      - stacks/common/v1/social.proto"
 
 test_case "a_spent_suppression_is_refused" "an entry covering nothing fails the build"
 OUT=$(cd "$REPO_ROOT" && bash "$PLANTED_GATE" 2>&1)
@@ -133,6 +164,7 @@ assert_contains "$OUT" "social.proto" "and names the offending entry"
 assert_contains "$OUT" "standing allowance" "and says what a spent entry costs while it stands"
 
 restore_buf
+restore_wa
 
 test_case "the_restore_is_clean" "the planted entry is gone again"
 run_gate
@@ -141,7 +173,7 @@ assert_exit_zero "$RC" "the gate passes once the plant is removed"
 # --- the declared count moves in both directions ---------------------------
 
 test_case "the_entry_count_is_declared" "adding or removing a suppression is a recorded decision"
-assert_contains "$GATE_SRC" "EXPECTED_ENTRIES = 5" "the population is declared, not floored"
+assert_contains "$GATE_SRC" "EXPECTED_ENTRIES = 0" "the population is declared, not floored"
 assert_contains "$GATE_SRC" "FEWER means" "fewer entries is distinguished from a drifted parse"
 assert_contains "$GATE_SRC" "MORE means" "and more is distinguished from a legitimate addition"
 
@@ -201,17 +233,23 @@ assert_contains "$LINT_JOB" "buf-setup-action" "and still installs buf"
 # audit for fail-open enumerates what each BRANCH does, and both defects lived
 # on a PATH — there a missing `else`, here an early exit above the guard. There
 # is nothing to read in either case.
+# ⚠️ Sharper still in the ZERO state: with EXPECTED_ENTRIES = 0 the "no block
+# parsed" path prints the OK line by design, so a block the regex cannot see —
+# planted here mis-indented by one space, which buf would still honour — would
+# fail open as "nothing to police" unless the gate greps the file for a
+# non-comment `ignore_only` before trusting its own parse.
 test_case "a_total_parse_failure_cannot_bypass_the_count" \
     "an early exit above the guard is a path, not a branch — an audit of branches cannot see it"
-python3 - "$BUF_YAML" <<'REINDENT'
+python3 - "$BUF_YAML" <<'MISINDENT'
 import sys
 
 path = sys.argv[1]
 src = open(path, encoding="utf-8").read()
-needle = "\n  ignore_only:\n"
+needle = "breaking:\n  use:\n    - FILE\n"
 assert src.count(needle) == 1, "anchor moved — this case would pass for the wrong reason"
-open(path, "w", encoding="utf-8").write(src.replace(needle, "\n   ignore_only:\n", 1))
-REINDENT
+planted = needle + "   ignore_only:\n    FIELD_SAME_TYPE:\n      - stacks/common/v1/social.proto\n"
+open(path, "w", encoding="utf-8").write(src.replace(needle, planted, 1))
+MISINDENT
 
 run_gate
 assert_exit_nonzero "$RC" "a block the parse cannot see is a refusal, not 'nothing to police'"
@@ -244,34 +282,48 @@ assert_exit_zero "$RC" "the gate passes over the restored file"
 # read as a far smaller blast radius than the suppressions actually have.
 test_case "an_entry_covering_MORE_than_declared_is_refused" \
     "covering something is not the same as covering only what it was created for"
-python3 - "$WA_PROTO" <<'EXTRA'
+# Planted whole: TWO field-type changes in a file whose entry is declared to
+# cover ONE, driven through a gate copy carrying that declaration — the second
+# change is exactly the "unrelated change slipping under a standing allowance"
+# this check exists for.
+PLANTED_GATE="$(mktemp)"
+sed 's/^EXPECTED_ENTRIES = 0$/EXPECTED_ENTRIES = 1/' "$GATE" \
+    | python3 -c '
 import sys
 
-path = sys.argv[1]
-src = open(path, encoding="utf-8").read()
-needle = '  string title = 5 [json_name = "title"];'
+src = sys.stdin.read()
+needle = "EXPECTED_PER_ENTRY = {"
 assert src.count(needle) == 1, "anchor moved — this case would pass for the wrong reason"
-open(path, "w", encoding="utf-8").write(
-    src.replace(needle, '  int64 title = 5 [json_name = "title"];', 1)
-)
-EXTRA
+sys.stdout.write(src.replace(
+    needle,
+    needle
+    + "\n    (\"FIELD_SAME_TYPE\", \"stacks/common/v1/writing_assistant.proto\"): 1,",
+    1,
+))' > "$PLANTED_GATE"
+plant_field_type_change title
+plant_field_type_change source_type
+plant_block "    FIELD_SAME_TYPE:
+      - stacks/common/v1/writing_assistant.proto"
 
-run_gate
+OUT=$(cd "$REPO_ROOT" && bash "$PLANTED_GATE" 2>&1)
+RC=$?
+rm -f "$PLANTED_GATE"
 restore_wa
-assert_exit_nonzero "$RC" "a thirteenth field-type change on a file declared to have twelve is refused"
-assert_contains "$OUT" "declared 12, found 13" "the refusal gives both numbers"
+restore_buf
+assert_exit_nonzero "$RC" "a second field-type change on a file declared to have one is refused"
+assert_contains "$OUT" "declared 1, found 2" "the refusal gives both numbers"
 assert_contains "$OUT" "covering a change nobody recorded" \
     "and says what MORE than declared means"
 
-test_case "the_extra_violation_restore_is_clean" "the planted field type is back to string"
+test_case "the_extra_violation_restore_is_clean" "the planted changes are gone again"
 run_gate
-assert_exit_zero "$RC" "the gate passes once the extra violation is gone"
-assert_contains "$OUT" "as declared" "and each entry reports its own count"
+assert_exit_zero "$RC" "the gate passes once the plants are removed"
+assert_contains "$OUT" "nothing to police" "over the restored zero state"
 
 test_case "the_report_states_violations_not_pairs" \
     "a count labelled wrongly understates the blast radius"
-assert_contains "$OUT" "35 violation(s)" "the raw violation total is reported"
-assert_contains "$OUT" "(rule, file) pair(s)" "distinguished from the pair count it used to print"
+assert_contains "$GATE_SRC" "violation(s) across" "the raw violation total is reported"
+assert_contains "$GATE_SRC" "(rule, file) pair(s)" "distinguished from the pair count it used to print"
 
 # --- no residue: both planted files are back as git has them ---------------
 #
